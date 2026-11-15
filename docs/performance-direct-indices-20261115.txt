@@ -10,10 +10,13 @@ improved. This is a consistent modest improvement, not elimination of the
 3.37 ms render tail or achievement of the project's performance target.
 
 The predeclared integration criterion was at least 0.5 ms per clean complete
-frame. The measured mean is below it. Keep this experimental path OFF by
-default; RSX_DIRECT_INDICES=1 opts in. No launcher, installed executable,
-installer or release was changed. Do not interpret an ordinary launch of
-the local candidate without that variable as a test of the new path.
+frame. The measured mean is below it, so the first candidate was opt-in.
+After reviewing the consistent result, the user explicitly authorized default
+activation. The rebuilt local candidate now enables direct indices by default;
+RSX_DIRECT_INDICES=0 disables them. Compatibility checks and fallbacks are
+unchanged. No additional benchmark is needed for this default-only change:
+the enabled path is the one already measured and validated below.
+No installed executable, installer or GitHub release was changed in this step.
 
 Structural change
 -----------------
@@ -106,8 +109,11 @@ outputs/cpu-direct/test-final.log
 outputs/cpu-direct/trial/frames/frame_000002.png (original)
 outputs/cpu-direct/trial/frames/frame_000003.png (direct)
 outputs/cpu-direct/{build_trial.py,run_trial.py,analyze.py}
-outputs/cpu-direct/BleachRecomp.exe (clean, opt-in experimental candidate)
-SHA256: 112db14e6ab226567777810a61683588d6c79e0e2e73850aa7cebabad28d5efc
+outputs/cpu-direct/BleachRecomp.exe (clean, enabled by default)
+Current SHA256:
+3abf7bda881fea31ae15cbbcb0cc0316ed0e3b019368e10dbe8f0d500a88eda5
+The initially measured opt-in candidate had SHA256:
+112db14e6ab226567777810a61683588d6c79e0e2e73850aa7cebabad28d5efc
 
 Reusable implementation: ps3recomp/libs/video/rsx_vertex_pull.{h,c}.
 Integration: ps3recomp/libs/video/rsx_live_draw.c.

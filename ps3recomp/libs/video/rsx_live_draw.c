@@ -6458,7 +6458,7 @@ static void fetch_batches(void)
 static int fetch_direct_indices(const rsx_vertex_layout_plan* layout)
 {
     static int enabled=-1,no_restart=-1;
-    if(enabled<0) {const char* e=getenv("RSX_DIRECT_INDICES");enabled=e&&!strcmp(e,"1");}
+    if(enabled<0) {const char* e=getenv("RSX_DIRECT_INDICES");enabled=!(e&&!strcmp(e,"0"));}
     if(!enabled || g.rsx.current_primitive!=RSX_PRIMITIVE_TRIANGLES || !dc.n_idx ||
        dc.n_arr || dc.inl || !layout->mask ||
        rsx_dsp_vertex_data_base_index(&g.rsx) ||
