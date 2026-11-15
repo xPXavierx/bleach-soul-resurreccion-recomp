@@ -1,0 +1,115 @@
+Original vertex IDs in native indexed draws -- 2026-11-15
+========================================================
+
+Result and activation
+---------------------
+Implemented a bounded direct-index path in the shared renderer and vertex-pull
+helpers. Final within-process A/B: 9.938416 -> 9.474523 ms per complete frame,
+saving 0.463893 ms (100.6197 -> 105.5462 FPS, +4.8962%). All six paired blocks
+improved. This is a consistent modest improvement, not elimination of the
+3.37 ms render tail or achievement of the project's performance target.
+
+The predeclared integration criterion was at least 0.5 ms per clean complete
+frame. The measured mean is below it. Keep this experimental path OFF by
+default; RSX_DIRECT_INDICES=1 opts in. No launcher, installed executable,
+installer or release was changed. Do not interpret an ordinary launch of
+the local candidate without that variable as a test of the new path.
+
+Structural change
+-----------------
+For compatible indexed triangle lists, decode BE16/BE32 indices once into
+reusable u32 scratch storage and find their range. Keep the original IDs in
+the native index buffer and GPU attribute decoder. Remove the reference list,
+deduplication, occurrence-to-unique map, and serialized GPU reference table.
+Prepare attribute spans using the two range endpoints instead of scanning
+all remapped references. Nonzero minimum IDs do not copy an unused prefix.
+
+This is not zero-copy geometry: endian conversion, bounds validation,
+topology ordering and copies of attribute spans still remain. The resulting
+packet and indices belong to the submission's upload rings until GPU fence
+completion. No borrowed guest pointer or address-only persistent cache was
+introduced. CPU layout consumers visit actual occurrences, including repeats,
+rather than unreferenced IDs in the range.
+
+Fallback conditions include mixed array/index draws, inline vertices, other
+topologies, nonzero base index, frequency/divisors above one, zero shader
+attribute mask, restart markers, IDs outside 20 bits, unmapped/oversize spans
+and allocation failures. The existing path remains intact.
+
+Flat-shading compatibility: the current renderer keeps its D3D12 provoking
+vertex choice for non-remapped triangle lists. The new path therefore accepts
+flat triangles only when repetition is proven by occurrence count exceeding
+the number of possible IDs in the range. Otherwise it falls back. This
+preserves current image behavior without constructing a uniqueness table.
+
+Correctness validation
+----------------------
+- 2,048 BE16/BE32 topology equivalence cases: duplicate/sparse IDs, unaligned
+  input, trailing incomplete triangles, flat ordering, restart rejection and
+  out-of-range fallback. Flat-path acceptance implies actual duplication.
+- GPU oracle: 1,048,576 attribute components compared with the independent
+  existing CPU decoder: 996,942 bit-exact; 51,634 normalized components within
+  the existing floating-point rounding tolerance. All seven formats, defaults,
+  interleaved/shared spans and unaligned input covered.
+- 64 direct nonzero-start ranges and 64 existing linear cases; invalid range,
+  frequency, inline, bounds and capacity cases fail without replacing the plan.
+- Source/ref data destroyed before GPU submission to verify packet ownership.
+- Both production vertex-shader signatures compile. Native gameplay captures
+  from old/new blocks visually inspected: no missing geometry or new visible
+  artifacts identified. They are different animated frames, not a pixel-exact
+  screenshot comparison or coverage of every episode.
+
+Performance method and final result
+-----------------------------------
+Episode 10 opening rooftop, stationary Shunsui, copied saves, 4K, 120 Hz target,
+V-Sync off, same native-geometry build (4c2a40b) and upload correction (d44a2cf).
+Old/new paths alternate every 240 guest frames in one process. Detailed draw
+profiling, CPU sampling and frame tracing are disabled. A few cheap coverage
+counters are private to the A/B build and absent from the clean candidate.
+
+Final run: 98 seconds total; measure 65--95 seconds from first presentation.
+Trim 12 frames at each block boundary; retain complete adjacent pairs only.
+No screenshot readbacks in the final measurement window. Six pairs, 1,296
+frames per mode. Values are elapsed presentation intervals of complete frames,
+not sums of parallel jobs or isolated CPU kernel time.
+
+                             Original          Direct
+  Mean frame                  9.938416 ms       9.474523 ms
+  FPS                       100.619657        105.546206
+  p99                        12.226900 ms      11.267300 ms
+  Maximum                    13.616900 ms      12.706800 ms
+  Mean draws/frame         1244.991512       1246.323302
+
+Paired savings (ms): 0.429259, 0.639770, 0.264746, 0.503947, 0.667756,
+0.277877. All six favorable, without material p99 regression in this sample.
+About 443 draws/frame take the direct path (roughly 35--37% of compact-fetch
+attempts in these blocks). Draw coverage is NOT a measurement of cost coverage.
+
+An initial A/B before the final flat-shading guard saved 0.389154 ms (+4.2004%,
+8/8 favorable pairs). Its two screenshot-affected pairs were excluded whole.
+The second run was required by the correctness change; it was not a search
+through performance tuning parameters. Do not pool the two implementations
+or attribute their difference to the guard. No extra topology families or
+micro-optimizations were added to chase the 0.5 ms criterion.
+
+The final automatic benchmark shutdown reproduced the previously recorded
+access violation at host RVA 0x19548 / sys_lwmutex_unlock after measurements
+were written. This separate shutdown problem was not fixed by this change;
+the report does not claim crash-free shutdown.
+
+Artifacts relative to the Codex task workspace
+----------------------------------------------
+outputs/cpu-direct/trial-final-comparison.json
+outputs/cpu-direct/trial-final/presents.csv
+outputs/cpu-direct/trial-final/run.stderr.log
+outputs/cpu-direct/test-final.log
+outputs/cpu-direct/trial/frames/frame_000002.png (original)
+outputs/cpu-direct/trial/frames/frame_000003.png (direct)
+outputs/cpu-direct/{build_trial.py,run_trial.py,analyze.py}
+outputs/cpu-direct/BleachRecomp.exe (clean, opt-in experimental candidate)
+SHA256: 112db14e6ab226567777810a61683588d6c79e0e2e73850aa7cebabad28d5efc
+
+Reusable implementation: ps3recomp/libs/video/rsx_vertex_pull.{h,c}.
+Integration: ps3recomp/libs/video/rsx_live_draw.c.
+Oracle: ps3recomp/libs/video/tests/test_vertex_pull_gpu.cpp.
+No game dump, generated game sources or proprietary assets are included.

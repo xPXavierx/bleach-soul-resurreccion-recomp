@@ -5,6 +5,7 @@
 #include <d3d12.h>
 #include <d3dcompiler.h>
 #include "rsx_vertex_formats.h"
+#include "rsx_commands.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,24 +28,66 @@ static ID3D12Resource* buffer(ID3D12Device* d,uint64_t size,D3D12_HEAP_TYPE heap
     if(FAILED(d->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&desc,initial,nullptr,IID_PPV_ARGS(&r))))return nullptr;
     return r;
 }
+static int direct_indices_test(){
+    unsigned cases=0;
+    for(unsigned wide=0;wide<2;wide++)for(unsigned n=1;n<=128;n++)
+    for(unsigned sparse=0;sparse<4;sparse++) {
+        uint8_t source[128*4+1];uint32_t decoded[130],orig[128],old[128],direct[128];
+        rsx_vertex_ref refs[128];uint32_t lo=UINT32_MAX,hi=0;
+        for(unsigned i=0;i<n;i++) {
+            uint32_t v=sparse==0?i:sparse==1?17+i%7:sparse==2?(i%2?65000:65535):next()%(wide?0x100000:0x10000);
+            orig[i]=v;refs[i]={v,0};lo=std::min(lo,v);hi=std::max(hi,v);
+            if(wide)be32(source+1+i*4,v);
+            else {source[1+i*2]=v>>8;source[2+i*2]=v;}
+        }
+        decoded[0]=decoded[n+1]=0xdeadbeef;uint32_t first=0,last=0;
+        CHECK(rsx_vertex_pull_decode_indices(source+1,n,wide,0,0,decoded+1,&first,&last));
+        CHECK(first==lo&&last==hi&&decoded[0]==0xdeadbeef&&decoded[n+1]==0xdeadbeef);
+        CHECK(!memcmp(orig,decoded+1,n*4));
+        rsx_vertex_remap remap{};uint32_t unique=n;
+        CHECK(rsx_vertex_remap_build(&remap,refs,n,&unique));
+        for(unsigned flat=0;flat<2;flat++) {
+            // The renderer falls back unless repetition is proven for FLAT.
+            // This preserves its legacy non-indexed provoking-vertex choice.
+            const bool eligible=!flat || n>uint64_t(hi)-lo+1;
+            if(eligible&&flat)CHECK(unique<n);
+            rsx_vertex_write_topology_indices_ordered(RSX_PRIMITIVE_TRIANGLES,n,nullptr,0,remap.occurrence_to_unique,flat,old);
+            rsx_vertex_write_topology_indices_ordered(RSX_PRIMITIVE_TRIANGLES,n,nullptr,0,decoded+1,flat,direct);
+            for(unsigned i=0;i<n-n%3;i++)CHECK(refs[old[i]].vertex_id==direct[i]);
+            cases++;
+        }
+        rsx_vertex_remap_destroy(&remap);
+        first=123;last=456;
+        CHECK(!rsx_vertex_pull_decode_indices(source+1,n,wide,1,orig[n/2],decoded+1,&first,&last));
+        CHECK(first==123&&last==456);
+    }
+    uint8_t bad[4];be32(bad,0x100000);uint32_t d=0,lo=1,hi=2;
+    CHECK(!rsx_vertex_pull_decode_indices(bad,1,1,0,0,&d,&lo,&hi));
+    CHECK(lo==1&&hi==2);
+    printf("PASS direct indices: %u BE16/32, duplicate/sparse, trailing triangle, flat-order equivalence cases; restart and out-of-range fallback\n",cases);
+    return 0;
+}
 int main(){
-    const uint32_t count=64,cases=192;
+    CHECK(direct_indices_test()==0);
+    const uint32_t count=64,cases=256;
     struct Case {uint32_t input,output;};std::vector<Case> ranges;
     std::vector<uint8_t> packets;std::vector<float> expected;
     std::vector<uint8_t> types;
     uint64_t shared_spans=0;
     for(uint32_t test=0;test<cases;test++){
         const bool linear=test>=128;
+        const bool direct=test>=192;
+        const uint32_t first=direct?17*(test%5+1):0;
         uint8_t source[16][64*32+32];for(auto& row:source)for(auto& b:row)b=(uint8_t)next();
         rsx_vertex_fetch_plan f{};rsx_vertex_layout_plan_init(&f.layout,0xffff);
         rsx_vertex_ref refs[count];
-        for(uint32_t v=0;v<count;v++)refs[v]={!linear&&test%8==0?0xffff0u+v:v,!linear&&test%8==0?16u:0u};
+        for(uint32_t v=0;v<count;v++)refs[v]={!linear&&test%8==0?0xffff0u+v:first+v,!linear&&test%8==0?16u:0u};
         for(uint32_t a=0;a<16;a++){
             auto& attr=f.attr[a];uint32_t type=1+(a+test)%7,size=1+(a+test/7)%4;
             attr.desc.type=type;attr.desc.size=size;attr.desc.frequency=linear?0:test%8==0?0:(a%4==0?7:a%4);
             if(a&1)f.divider_mask|=1u<<a;
             attr.stride=32;attr.elem_size=rsx_vertex_attrib_size(type,size);
-            attr.stable_base=source[a]+test%4;attr.stable_first=0;attr.stable_last=count-1;
+            attr.stable_base=source[a]+test%4;attr.stable_first=first;attr.stable_last=first+count-1;
             attr.default_value[0]=.25f;attr.default_value[1]=-.5f;attr.default_value[2]=.75f;attr.default_value[3]=1;
             if(type==2)for(uint32_t v=0;v<count;v++)for(uint32_t c=0;c<size;c++){
                 uint32_t w=next();if(v%4)w=(w&0x807fffffu)|((100+(w%50))<<23);
@@ -59,7 +102,8 @@ int main(){
         }
         rsx_vertex_pull_plan p{};
         if(linear) {
-            CHECK(rsx_vertex_pull_prepare_linear(&p,&f,count,1024*1024));
+            if(direct)CHECK(rsx_vertex_pull_prepare_direct(&p,&f,first,first+count-1,1024*1024));
+            else CHECK(rsx_vertex_pull_prepare_linear(&p,&f,count,1024*1024));
             CHECK(!p.refs&&!p.header.refs_offset&&p.header.version==2);
             rsx_vertex_pull_plan legacy{};CHECK(rsx_vertex_pull_prepare(&legacy,&f,refs,count,1024*1024));
             CHECK(legacy.bytes==p.bytes+count*sizeof(rsx_vertex_ref));
@@ -67,6 +111,18 @@ int main(){
             auto untouched=p;CHECK(!rsx_vertex_pull_prepare_linear(&p,&invalid,count,1024*1024));
             CHECK(!memcmp(&p,&untouched,sizeof(p)));
             invalid=f;invalid.attr[0].desc.frequency=2;CHECK(!rsx_vertex_pull_prepare_linear(&p,&invalid,count,1024*1024));
+            if(direct) {
+                CHECK(!rsx_vertex_pull_prepare_direct(&p,&invalid,first,first+count-1,1024*1024));
+                invalid=f;invalid.attr[0].stable_first=first+1;
+                CHECK(!rsx_vertex_pull_prepare_direct(&p,&invalid,first,first+count-1,1024*1024));
+                invalid=f;invalid.attr[0].stable_last=first+count-2;
+                CHECK(!rsx_vertex_pull_prepare_direct(&p,&invalid,first,first+count-1,1024*1024));
+                invalid=f;invalid.inline_data=source[0];
+                CHECK(!rsx_vertex_pull_prepare_direct(&p,&invalid,first,first+count-1,1024*1024));
+                CHECK(!rsx_vertex_pull_prepare_direct(&p,&f,first,0x100000,1024*1024));
+                CHECK(!rsx_vertex_pull_prepare_direct(&p,&f,first+1,first,1024*1024));
+                CHECK(!memcmp(&p,&untouched,sizeof(p)));
+            }
         } else CHECK(rsx_vertex_pull_prepare(&p,&f,refs,count,1024*1024));
         CHECK(p.bytes%16==0 && p.span_count<=16);
         auto sentinel=p;CHECK(!rsx_vertex_pull_prepare(&p,&f,refs,count,64));
@@ -109,7 +165,7 @@ int main(){
     HR(D3D12SerializeRootSignature(&rd,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&errors));
     ID3D12RootSignature* root=nullptr;HR(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)));blob->Release();
     std::string shader=rsx_vertex_pull_hlsl();
-    shader+="RWByteAddressBuffer result:register(u0);[numthreads(64,1,1)]void main(uint3 id:SV_DispatchThreadID){uint n=rsx_raw_vertices.Load(4);if(id.x<n&&id.y<16)result.Store4((id.y*n+id.x)*16,asuint(rsx_pull_fetch(id.x,id.y)));}";
+    shader+="RWByteAddressBuffer result:register(u0);[numthreads(64,1,1)]void main(uint3 id:SV_DispatchThreadID){uint first=rsx_raw_vertices.Load(24),n=rsx_raw_vertices.Load(4)-first;if(id.x<n&&id.y<16)result.Store4((id.y*n+id.x)*16,asuint(rsx_pull_fetch(first+id.x,id.y)));}";
     HRESULT compiled=D3DCompile(shader.data(),shader.size(),"pull_oracle",nullptr,nullptr,"main","cs_5_0",0,0,&blob,&errors);
     if(errors){fprintf(stderr,"%s\n",(char*)errors->GetBufferPointer());errors->Release();}HR(compiled);
     D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};pd.pRootSignature=root;pd.CS={blob->GetBufferPointer(),blob->GetBufferSize()};
@@ -140,5 +196,5 @@ int main(){
     readback->Unmap(0,nullptr);CloseHandle(event);fence->Release();list->Release();alloc->Release();queue->Release();
     upload->Release();output->Release();readback->Release();pso->Release();root->Release();device->Release();
     printf("PASS GPU decoder: %zu components, %llu bit-exact, %llu normalized within float rounding, %llu NaNs; all seven formats, signed bounds, unaligned sources, defaults, div/mod/base wrap\n",expected.size(),exact,rounded,nan);
-    puts("PASS owned packets survive destroyed source/ref data; shared spans, capacity/invalid fallbacks; both VS signatures compile; 64 original-vertex cases without reference tables");return 0;
+    puts("PASS owned packets survive destroyed source/ref data; shared spans, capacity/invalid fallbacks; both VS signatures compile; 64 linear and 64 nonzero-start direct ranges without reference tables");return 0;
 }

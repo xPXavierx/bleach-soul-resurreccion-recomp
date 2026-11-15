@@ -37,6 +37,16 @@ int rsx_vertex_pull_write(const rsx_vertex_pull_plan* plan, void* destination, u
  * unchanged: write() copies attributes into the submission-owned packet. */
 int rsx_vertex_pull_prepare_linear(rsx_vertex_pull_plan* out,
     const rsx_vertex_fetch_plan* fetch, u32 count, u32 capacity);
+/* Original IDs within [first,last], base zero and ordinary per-vertex
+ * attributes. Only the validated attribute range is copied; no refs table.
+ * The caller must ensure that every submitted index belongs to this range. */
+int rsx_vertex_pull_prepare_direct(rsx_vertex_pull_plan* out,
+    const rsx_vertex_fetch_plan* fetch, u32 first, u32 last, u32 capacity);
+/* Decode one validated BE index span into reusable CPU storage and find its
+ * bounds. Reject restart markers and IDs outside the 20-bit direct contract.
+ * On rejection destination may be partially written; bounds are unchanged. */
+int rsx_vertex_pull_decode_indices(const u8* source, u32 count, int is_u32,
+    int restart_enabled, u32 restart, u32* destination, u32* first, u32* last);
 /* The same shader decoder is used by the production VS and the GPU oracle. */
 const char* rsx_vertex_pull_hlsl(void);
 int rsx_vertex_pull_wrap(char* shader, u32 capacity, u32 input_mask);

@@ -6205,6 +6205,9 @@ typedef struct {
     rsx_vertex_fetch_plan fetch_plan;
     rsx_vertex_pull_plan pull_plan;
     int native_pull;
+    u32* direct_indices;
+    u32 direct_capacity;
+    int direct_indexed;
     int     fetch_ok;
     /* Primitive-restart cut points (s25 port of the replay-harness fix):
      * a guest index equal to the RSX restart sentinel is a cut marker, not
@@ -6222,6 +6225,7 @@ static void dc_reset(void)
     dc.n_source_refs = 0;
     dc.refs_remapped = 0;
     dc.native_pull = 0;
+    dc.direct_indexed = 0;
     dc.n_packets = 0;
     dc.n_cuts = 0;
     dc.fetch_ok = 1;
@@ -6448,9 +6452,64 @@ static void fetch_batches(void)
         }
 }
 
+/* Keep original vertex IDs through upload. This replaces the reference list,
+ * deduplication and occurrence-to-unique map, not attribute ownership: write()
+ * still copies the validated spans into fence-owned submission memory. */
+static int fetch_direct_indices(const rsx_vertex_layout_plan* layout)
+{
+    static int enabled=-1,no_restart=-1;
+    if(enabled<0) {const char* e=getenv("RSX_DIRECT_INDICES");enabled=e&&!strcmp(e,"1");}
+    if(!enabled || g.rsx.current_primitive!=RSX_PRIMITIVE_TRIANGLES || !dc.n_idx ||
+       dc.n_arr || dc.inl || !layout->mask ||
+       rsx_dsp_vertex_data_base_index(&g.rsx) ||
+       !ld_vertex_mask_signature() || !ld_vertex_pull())return 0;
+    rsx_vertex_fetch_plan_init(&dc.fetch_plan,&g.rsx,layout,
+        (rsx_vertex_guest_ptr_fn)g.guest_ptr,g.guest_user);
+    for(u32 i=0;i<layout->count;i++)
+        if(dc.fetch_plan.attr[layout->attrs[i]].desc.frequency>1)return 0;
+    u64 total=0;
+    for(u32 b=0;b<dc.n_idx;b++)total+=dc.idx[b].count;
+    if(!total || total>INDEX_BUFFER_SIZE/sizeof(u32))return 0;
+    if(total>dc.direct_capacity) {
+        u32* p=(u32*)realloc(dc.direct_indices,(size_t)total*sizeof(u32));
+        if(!p)return 0;
+        dc.direct_indices=p;dc.direct_capacity=(u32)total;
+    }
+    rsx_dsp_index_array ia;rsx_dsp_get_index_array(&g.rsx,&ia);
+    if(no_restart<0)no_restart=getenv("RSX_NO_RESTART")!=NULL;
+    const int restart=!no_restart&&rsx_dsp_restart_index_enabled(&g.rsx,ia.is_u32);
+    const u32 sentinel=rsx_dsp_restart_index(&g.rsx),width=ia.is_u32?4:2;
+    u32 first=UINT32_MAX,last=0,at=0;
+    for(u32 b=0;b<dc.n_idx;b++) {
+        const u32 count=dc.idx[b].count;if(!count)continue;
+        const u64 begin=(u64)ia.offset+(u64)dc.idx[b].first*width;
+        const u64 bytes=(u64)count*width;
+        if(begin>UINT32_MAX || bytes>UINT32_MAX || begin+bytes>0x100000000ull)return 0;
+        const u8* src=guest_ptr(ia.location,(u32)begin,(u32)bytes);
+        u32 lo,hi;
+        if(!rsx_vertex_pull_decode_indices(src,count,ia.is_u32,restart,sentinel,
+                dc.direct_indices+at,&lo,&hi))return 0;
+        if(lo<first)first=lo;if(hi>last)last=hi;at+=count;
+    }
+    /* The existing renderer rotates flat triangles only when deduplication
+     * made them indexed. More occurrences than distinct possible IDs proves
+     * repetition without rebuilding a uniqueness table. Otherwise retain the
+     * old path so flat triangles with unique IDs keep their current colour. */
+    if(ld_flat_shading() && total<=(u64)last-first+1u)return 0;
+    const rsx_vertex_ref endpoints[2]={{first,0},{last,0}};
+    rsx_vertex_fetch_plan_prepare(&dc.fetch_plan,endpoints,2);
+    if(!rsx_vertex_pull_prepare_direct(&dc.pull_plan,&dc.fetch_plan,first,last,VERT_BUFFER_SIZE))return 0;
+    dc.layout=*layout;dc.native_pull=1;dc.direct_indexed=1;
+    /* CPU consumers see original occurrences, never unreferenced gaps in the
+     * ID range. Repeated positions preserve aspect/layout extrema. */
+    dc.n_verts=dc.n_source_refs=(u32)total;
+    return 1;
+}
+
 static void fetch_batches_hoisted(
     const rsx_vertex_layout_plan* layout, int packed_payload)
 {
+    if(packed_payload && fetch_direct_indices(layout))return;
     for (u32 batch = 0; batch < dc.n_arr && dc.fetch_ok; batch++)
         for (u32 i = 0; i < dc.arr[batch].count && dc.fetch_ok; i++)
             push_compact_ref(dc.arr[batch].first + i, 0);
@@ -6590,7 +6649,8 @@ static const float* dc_vertex_attr(
     if(dc.native_pull && vertex<dc.n_verts) {
         rsx_vertex_fetch_plan one=dc.fetch_plan;
         rsx_vertex_layout_plan_init(&one.layout,1u<<attr);
-        if(rsx_vertex_fetch_one(&one,&dc.refs[vertex],(u8*)fallback))return fallback;
+        const rsx_vertex_ref direct={dc.direct_indexed?dc.direct_indices[vertex]:0,0};
+        if(rsx_vertex_fetch_one(&one,dc.direct_indexed?&direct:&dc.refs[vertex],(u8*)fallback))return fallback;
     }
     if (!ld_vertex_compact_payload())
         return dc.verts[vertex].a[attr];
@@ -8784,7 +8844,7 @@ static void sink_end_geometry_impl(void* user, const rsx_dispatch* r,const rsx_g
     /* Preserve validated occurrence order while allowing repeated compact
      * vertex references to share one fetched and uploaded payload. */
     int indexed = 0;
-    if (!rsx_vertex_topology_plan(prim, dc.refs_remapped, &indexed)) {
+    if (!rsx_vertex_topology_plan(prim, dc.refs_remapped || dc.direct_indexed, &indexed)) {
         g_ld_stats.group_drop_primitive++;
         if (getenv("LD_PRIMITIVE_DIAG")) {
             static unsigned seen[32];
@@ -8856,7 +8916,8 @@ static void sink_end_geometry_impl(void* user, const rsx_dispatch* r,const rsx_g
          * indices, rather than reading the mapped GPU buffer back on the CPU. */
         rsx_vertex_write_topology_indices_ordered(prim, dc.n_source_refs,
             dc.cuts, dc.n_cuts,
-            dc.refs_remapped ? dc.ref_remap.occurrence_to_unique : NULL,
+            dc.direct_indexed ? dc.direct_indices :
+                dc.refs_remapped ? dc.ref_remap.occurrence_to_unique : NULL,
             ld_flat_shading(), topology);
     }
 
@@ -12761,6 +12822,7 @@ void rsx_live_draw_shutdown(void)
     memset(&g, 0, sizeof(g));
     if (dc.verts) { free(dc.verts); dc.verts = NULL; dc.cap_verts = 0; }
     if (dc.refs) { free(dc.refs); dc.refs = NULL; dc.cap_refs = 0; }
+    if (dc.direct_indices) { free(dc.direct_indices); dc.direct_indices = NULL; dc.direct_capacity = 0; }
     if (dc.compact_verts) {
         free(dc.compact_verts);
         dc.compact_verts = NULL;

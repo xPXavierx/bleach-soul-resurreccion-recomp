@@ -1,0 +1,165 @@
+CPU render tail investigation -- 2026-11-15
+=========================================
+
+Scope and result
+----------------
+Analyzed the interval from the last geometry job completing to release of
+the frame's command-buffer slot. Current source: 4c2a40b, including the
+write-only index-upload and exact vector data-operation changes.
+
+This task produced a decomposition and a prioritized structural candidate.
+No new optimization was enabled. Installed game and release are unchanged.
+Diagnostic executables are private and must not be distributed as releases.
+
+Existing trace: where the original 3.367 ms went
+------------------------------------------------
+The earlier zero-drop Episode 10 trace has 275 complete frame intervals.
+Of the 3.367 ms tail, 3.345 ms overlaps FIFO processing. Release follows
+the last drain by 0.021 ms on average. Semaphore waits and host presentation
+do not overlap this interval. The game's draw thread is waiting for the
+completion of this processing; its 3.360 ms wait is a dependency, not another
+3.360 ms of additive work.
+
+The old FIFO timer starts before taking its lock. A new lock-specific probe
+was required before concluding whether that interval was processing or
+lock contention. Samples also include Present and RTSS activity elsewhere
+in the frame; do not attribute their percentages to this tail.
+
+Current-code measurements
+-------------------------
+Two bounded diagnostic launches, same Episode 10 starting rooftop, copied
+saves, 4K, 120 Hz target, V-Sync off, unrestricted CPUs, 10 geometry workers.
+The first gameplay capture was visually checked. Automatic input follows
+the same route in the second run. Neither run changes normal game behavior.
+
+First window: 80--81.5 s, 146 complete frames, zero dropped trace events.
+Tail: 3.303 ms. Draw preparation including instrumentation: 2.376 ms.
+Other FIFO processing: 0.908 ms. Two existing stage markers were inside a
+disabled compile-time profiler block, so prep/fetch/pipeline were grouped
+as 1.137 ms. That value must NOT be labeled pipeline-only or fetch-only.
+
+Second window: 80--81 s, 92 complete frames, zero dropped trace events.
+The missing markers were enabled privately; no heavy global renderer
+profiler was enabled. Per-frame tail decomposition:
+
+  Other FIFO processing / interpretation / dispatch          0.964 ms
+  Vertex/index fetch, preparation and upload                 0.939 ms
+  Texture preparation                                       0.299 ms
+  Pipeline-state preparation and lookup                     0.272 ms
+  Descriptor tables                                        0.253 ms
+  Constants and draw-packet assembly                        0.158 ms
+  Recording                                                0.128 ms
+  Initial layout/preparation                               0.046 ms
+  Other draw checks                                        0.036 ms
+  Vertex textures                                          0.027 ms
+  Unclassified draw work + instrumentation gaps             0.468 ms
+  Outside the FIFO through slot release                    0.019 ms
+  TOTAL                                                    3.610 ms
+
+No FIFO lock wait, synchronous flush, or GPU-fence wait overlapped the
+measured tails. No queue-full stall was logged. These findings apply to
+this scene/window, not every episode or all possible spikes.
+
+These are INSTRUMENTED wall-clock regions, not a before/after FPS benchmark.
+The extra markers have cost. Do not call 3.367 -> 3.610 a game regression,
+nor subtract all 0.468 ms as if it were proven pure instrumentation cost.
+Faster geometry can also move the start of this interval earlier without
+making the complete frame slower. Final acceptance must use clean whole
+frame times with the instrumentation disabled.
+
+All 0.939 ms of measured fetch/upload time belongs to indexed output draws.
+The capture has roughly 1,142 draws and 44.6 unique pipeline keys per frame.
+Existing PSO objects already have a cache: frequent key reuse does NOT mean
+that those draws compile shaders anew. A pipeline-only fix is bounded by
+the measured 0.272 ms, not by the entire 2.626 ms draw interval.
+
+Packet dispatch was sampled at 1/64, while draw-stage durations were
+recorded directly. Its weighted estimate slightly exceeds the actual
+remaining FIFO region. Sampling/overhead makes that estimate unsuitable
+for a precise split between packet decoding and state dispatch; use their
+measured combined 0.964 ms instead. No fabricated finer attribution.
+
+Priority 1: remove the intermediate indexed-vertex representation
+----------------------------------------------------------------
+Source evidence:
+- rsx_live_draw.c::fetch_batches_hoisted reads original 16/32-bit indices,
+  builds a reference list, deduplicates/remaps it, prepares attribute spans,
+  and constructs a vertex-pull packet for every draw.
+- rsx_vertex_pull.c::rsx_vertex_pull_write copies its header, reference table
+  and attribute spans into submission-owned upload memory.
+- sink_end_geometry_impl subsequently writes topology indices using that
+  remapped representation. The GPU already decodes the original attribute
+  formats: the CPU-side reference representation remains in between.
+
+Selected candidate: a direct-index input contract for compatible geometry.
+Use original vertex IDs in the native index buffer and vertex-pull shader;
+retain validated source bounds and submission-owned storage. Eliminate the
+intermediate reference list/deduplication/remapping where that contract is
+valid. The existing linear GPU-generated geometry path already demonstrates
+a header representation without a serialized reference table, but its
+current base/bounds restrictions cannot simply be removed blindly.
+
+Implementation scope for a bounded first version:
+1. Build a platform-neutral direct-index plan, including explicit source
+   spans, bounds, base-index semantics and destination ownership.
+2. Initially accept a clearly defined indexed geometry family; preserve
+   fallback for unsupported topology, inline data, instancing/divisors,
+   restart behavior and consumers requiring the old compact CPU references.
+3. Preserve endian conversion, winding and flat provoking-vertex order.
+   Test decoded attributes and resulting triangles against the old path.
+4. A producer may reuse guest rings after a completion label. GPU inputs
+   must belong to a fence until consumption; a borrowed address is not a
+   persistent asset identity. Do not introduce an address-only GPU cache.
+5. Count eligible draws and their cost, and compare old/new in one process
+   with profiling off. Reject a small/noisy result rather than expanding
+   the change to additional draw families without evidence.
+
+Impact bound: the whole target region is 0.939 ms/tail in this capture.
+Some range validation, conversion and copying remains necessary. Eligibility
+for the initial direct-index contract is not yet measured: indexed output
+alone does not prove that all draws are compatible. Thus 0.939 ms is a
+ceiling for removing this measured region, NOT a predicted saving.
+
+Acceptance target: at least 0.5 ms lower CLEAN whole-frame time, with
+repeatable within-process improvement, equivalent rendering, and no material
+p99 regression. This is a threshold for deciding whether integration is
+worthwhile, not a forecast that the candidate will achieve it.
+
+Priority 2: batch contiguous command interpretation/dispatch
+-----------------------------------------------------------
+The remaining FIFO region is 0.964 ms. A future candidate should remove
+repeated per-packet address translation/routing and dispatch overhead across
+validated contiguous command spans. Preserve CALL/JUMP/RET, geometry tokens,
+labels, reports and mapping boundaries in order. Its total measured ceiling
+is also below 1 ms. The previously rejected extra FIFO thread merely added
+copies and synchronization; do not repeat it as if it created parallel draw
+preparation. This candidate follows, rather than overlaps, Priority 1 work.
+
+Lower priorities / rejected targets
+-----------------------------------
+- Individual texture, pipeline, descriptor or constant micro-optimizations
+  cannot alone supply an expressive gain under the measured budgets.
+- Removing waits is not justified: GPU fence and FIFO lock waits were zero
+  in this window, while guest waits are consumers waiting on real work.
+- Persistent GPU geometry may eventually help, but existing ownership tokens
+  are per-job leases, not stable versioned asset identities. Adding hashing,
+  caching and invalidation before proving savings risks repeating earlier
+  expensive attempts with little frame-time benefit.
+- Parallel draw preparation would require immutable snapshots, cache/resource
+  ownership and ordered retirement. There is not yet measured evidence for
+  the independent-work coverage or snapshot cost to justify that refactor.
+
+Evidence relative to the Codex task workspace
+--------------------------------------------
+outputs/cpu-tail/existing-trace-summary.json
+outputs/cpu-tail/render-hotspots.json
+outputs/cpu-tail/tail-breakdown.json
+outputs/cpu-tail/tail-breakdown2.json
+outputs/cpu-tail/profile/timeline.txt
+outputs/cpu-tail/profile2/timeline.txt
+outputs/cpu-tail/profile/frames/frame_000001.png
+outputs/cpu-tail/{reuse_trace.py,analyze_profile.py,build_profile.py}
+
+The first diagnostic logged the already observed automatic benchmark-shutdown
+access violation after flushing measurements. The second did not. Neither
+observation establishes a fix for that separate shutdown problem.

@@ -11,7 +11,7 @@ _Static_assert(sizeof(rsx_vertex_ref)==8, "GPU reference ABI");
 
 static int rsx_vertex_pull_prepare_impl(rsx_vertex_pull_plan* out,
     const rsx_vertex_fetch_plan* fetch, const rsx_vertex_ref* refs,
-    u32 count, u32 capacity, int linear)
+    u32 count, u32 capacity, int linear, u32 direct_first)
 {
     if(!out || !fetch || (!linear && !refs) || !count || fetch->layout.count>16)return 0;
     if(linear && (fetch->inline_data || count>0x100000u))return 0;
@@ -30,7 +30,8 @@ static int rsx_vertex_pull_prepare_impl(rsx_vertex_pull_plan* out,
            !f->elem_size || !f->stride || f->stable_last<f->stable_first)return 0;
         /* Original vertex IDs, base zero, ordinary per-vertex attributes.
          * Other addressing contracts must use the existing reference path. */
-        if(linear && (f->desc.frequency>1 || f->stable_first || f->stable_last<count-1))return 0;
+        if(linear && (f->desc.frequency>1 || f->stable_first>direct_first ||
+                      f->stable_last<count-1))return 0;
         // Inline spans may contain fewer vertices than the submitted indices.
         // Do not change the existing partial/default/fatal fetch behavior.
         if(fetch->inline_data)for(u32 i=0;i<count;i++) {
@@ -91,10 +92,29 @@ static int rsx_vertex_pull_prepare_impl(rsx_vertex_pull_plan* out,
 }
 int rsx_vertex_pull_prepare(rsx_vertex_pull_plan* out,
     const rsx_vertex_fetch_plan* fetch,const rsx_vertex_ref* refs,u32 count,u32 capacity)
-{ return rsx_vertex_pull_prepare_impl(out,fetch,refs,count,capacity,0); }
+{ return rsx_vertex_pull_prepare_impl(out,fetch,refs,count,capacity,0,0); }
 int rsx_vertex_pull_prepare_linear(rsx_vertex_pull_plan* out,
     const rsx_vertex_fetch_plan* fetch,u32 count,u32 capacity)
-{ return rsx_vertex_pull_prepare_impl(out,fetch,NULL,count,capacity,1); }
+{ return rsx_vertex_pull_prepare_impl(out,fetch,NULL,count,capacity,1,0); }
+int rsx_vertex_pull_prepare_direct(rsx_vertex_pull_plan* out,
+    const rsx_vertex_fetch_plan* fetch,u32 first,u32 last,u32 capacity)
+{
+    if(first>last || last>=0x100000u)return 0;
+    return rsx_vertex_pull_prepare_impl(out,fetch,NULL,last+1,capacity,1,first);
+}
+int rsx_vertex_pull_decode_indices(const u8* src,u32 count,int is_u32,
+    int restart_enabled,u32 restart,u32* dst,u32* first,u32* last)
+{
+    if(!src || !count || !dst || !first || !last)return 0;
+    u32 lo=UINT32_MAX,hi=0;
+    for(u32 i=0;i<count;i++) {
+        u32 v=is_u32?((u32)src[0]<<24)|((u32)src[1]<<16)|((u32)src[2]<<8)|src[3]
+                    :((u32)src[0]<<8)|src[1];
+        if(v>=0x100000u || (restart_enabled && v==restart))return 0;
+        dst[i]=v;if(v<lo)lo=v;if(v>hi)hi=v;src+=is_u32?4:2;
+    }
+    *first=lo;*last=hi;return 1;
+}
 int rsx_vertex_pull_write(const rsx_vertex_pull_plan* p,void* output,u32 capacity)
 {
     if(!p || !output || p->bytes>capacity || p->bytes<sizeof(p->header))return 0;
