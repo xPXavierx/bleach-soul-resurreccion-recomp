@@ -26,7 +26,9 @@ static int bleach_geometry_triangle_try(spu_context* ctx,void(*reference)(spu_co
         memcpy(before,ctx,sizeof(*ctx));
         memcpy(original,ctx,sizeof(*ctx));original->ls=original->ls_store;
     }
-    const unsigned kept=bleach_triangle_execute(ctx->ls,&p);
+    /* Batch magnitude proofs remove redundant per-operation exceptional
+     * checks; unsupported groups retain the exact arithmetic locally. */
+    const unsigned kept=bleach_triangle_execute_mode(ctx->ls,&p,1);
     ctx->gpr[3]=spu_zero();ctx->gpr[3]._u32[0]=kept;
     // The only replaced call site consumes scalar r3, then reloads r3/r4.
     // Callee-saved registers, stack pointer and return link are the live ABI.

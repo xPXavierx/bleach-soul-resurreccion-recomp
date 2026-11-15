@@ -1,0 +1,137 @@
+CPU work per presented frame -- 2026-11-15
+=========================================
+
+Decision: NO additional optimization is enabled by this investigation.
+Production source remains at 51dbb20, including default original-index use.
+The experimental GPU batching change was rejected and removed from the source.
+Its patch and executable are kept only in the private diagnostic directory.
+Installed game, launchers, installers and GitHub release were not changed.
+
+Current CPU budget
+------------------
+Episode 10 start, Shunsui stationary; 4K, 120 Hz simulation/render target,
+V-Sync off, ten geometry workers, unrestricted affinity. Private save copy.
+The current executable SHA-256 is:
+3abf7bda881fea31ae15cbbcb0cc0316ed0e3b019368e10dbe8f0d500a88eda5
+
+The external collector samples Windows process/thread user + kernel CPU time
+every 0.5 seconds. QPC aligns those intervals with the actual present log.
+Only whole collector intervals inside 65--75 s and 86--92 s after first
+present are included. The separate stack sample at 78--82 s is excluded,
+with margins. No stack sampling, screenshots or function tracing occurs in
+the measurement intervals. CPU time is for the GAME process, not its helper.
+
+                                      Current       GPU batch candidate
+Measured interval, seconds            15.014826     15.141573
+Presented frames                       1630          1510
+Mean frame latency, ms                    9.211550      10.027532
+FPS                                     108.559        99.725
+Summed process CPU ms / frame             73.744248      77.493791
+Average active logical CPU equivalents     8.005629       7.728102
+Normalized CPU time rate (20 logical)     40.028%         38.641%
+
+CPU ms/frame sums concurrently running threads. It is NOT elapsed frame
+latency and must not be added to GPU time or used as predicted FPS savings.
+Normalized CPU time is not a power/energy measurement or Windows utility
+counter. The apparent decrease in CPU percentage here accompanies fewer
+frames and MORE CPU work per frame; it does not meet the requested goal.
+
+These are two runs of a live, nondeterministic scene, not an alternating
+within-process causal A/B. Their results support rejecting this candidate;
+they do not establish universal performance differences to this precision.
+
+Current thread accounting and sampled code
+-----------------------------------------
+The ten similarly active threads total 52.98121 CPU ms/frame (71.84% of
+process CPU), followed by individual threads at 8.57937, 6.03911, 3.69057
+and 1.04486 ms/frame. Thread descriptions were empty. The ten-thread group
+is consistent with the configured geometry pool, but its TIDs were NOT
+joined to sampler labels. Do not present this inferred role assignment as
+an exact measured subsystem breakdown. Raw TIDs/times are in current-cpu.json.
+
+The independently identified geometry-worker stack sample has 13.73% of
+busy samples in 0x5138 region 2 and 12.22% in 0x4D48, plus skinning, copies,
+cache validation/restore and other generated geometry stages. Some Windows
+wait samples remain in the classifier's busy bucket. CRT nearest-export
+labels such as memcmp are not sufficient to distinguish all copy routines.
+These percentages are statistical observations, NOT removable CPU budgets.
+
+Main-thread frame-begin waiting is 2.94% of its classified busy sample.
+Lowering worker count, increasing the cache, tweaking tiny SIMD helpers,
+and whole-CFG promotion already lack useful evidence from earlier work.
+No further game launches were spent on those variations.
+
+Bounded structural experiment and rejection
+------------------------------------------
+Source inspection found that the disabled GPU visibility prototype dispatches
+compute, transitions the entire output ring UAV -> index, draws, then
+transitions it back for EACH mesh. Its owned inputs have no dependency on
+preceding GPU graphics work, so independent visibility dispatches can be
+recorded in a submission prelude and transitioned once for graphics.
+
+Implemented experimentally:
+- Separate command allocator/list for visibility in each fenced slot.
+- Disjoint visibility writes batched before the graphics command list.
+- One output transition per batch; graphics uses precomputed index views.
+- Same shader, ordering, vertex ownership, fallback and retirement fences.
+- Existing debug GPU timestamps extended to include the compute prelude.
+
+Validation: compilation passed. The existing hardware-GPU oracle, extended
+to two command lists and batched disjoint writes, passed all 33 captures:
+10,180 input triangles, 2,170 survivors, zero differing cases. One integrated
+94-second run reached Episode 10; a screenshot confirms the scene. This is
+not comprehensive visual/combat validation. Both current and candidate runs
+flushed metrics before the already known shutdown access violation at host
+RVA 0x19548. Do not call these clean shutdowns or a new candidate regression.
+
+The candidate did NOT improve either frame latency or CPU work/frame. Its
+ten similar worker threads still total approximately 52.93 CPU ms/frame;
+one other major thread rises from 6.04 to 8.14 ms/frame (roles inferred).
+In the full 65--75 / 86--92 present windows, mean draw submissions rise from
+1,251.69 to 1,503.76. These windows include slightly more frames than the
+whole-collector-interval CPU calculation above.
+
+The GPU contract continues publishing jobs that the CPU path can discard
+as entirely invisible; it emits degenerate triangles rather than eliminating
+their CPU draw preparation. It also validates and serializes position/index
+inputs, copies them into a handoff lease and then into a GPU upload. The
+new batching does not remove that work. These are source-confirmed remaining
+costs; their individual timing contributions were NOT isolated. Do not claim
+the barrier change alone caused the observed regression or that the initial
+sampled 25.95% was eliminated. Accepted job counts are not cost coverage.
+
+Next priorities / admission criteria
+-----------------------------------
+1. Geometry remains the first target for total CPU work. Before another
+   implementation, attribute the heavy kernels' cost to eligible call sites
+   and include validation, serialization and publication in the replacement
+   budget. Existing handoff injection targets the call returning to 0x574;
+   generated code contains other 0x5110 call sites. Their runtime importance
+   is not measured. Counting accepted batches alone is insufficient.
+2. A larger change must address geometry data ownership end to end: persistent
+   native mesh/pose data, versioned lifetime, and direct renderer consumption,
+   avoiding repeated reconstruction through SPU local store and guest output.
+   Existing content-cache hits still copy outputs back into that chain.
+   This is a design target, NOT a demonstrated saving or an implementation.
+3. For any GPU-driven variant, include the cost of entirely rejected meshes
+   and CPU draw setup. Simply re-enabling handoff, batching more dispatches,
+   or increasing its cache is not justified by this result.
+4. Accept a candidate only if CPU ms/frame decreases AND presentation timing
+   improves, with image/ordering/audio preserved. Do not optimize a CPU
+   percentage, add concurrent workers blindly, or extrapolate FPS from
+   summed parallel worker durations.
+
+No measured positive gain is claimed for this turn. Stop this candidate;
+do not repeat the same experiment under a new name.
+
+Private evidence (relative to the Codex task workspace)
+-----------------------------------------------------
+outputs/cpu-budget/cpu_usage.py, analyze_cpu.py, run_current.py, run_batch.py
+outputs/cpu-budget/current-cpu.json, batch-cpu.json, draw-comparison.json
+outputs/cpu-budget/current/ and batch/: raw times, presents, settings, logs
+outputs/cpu-budget/current/profile-t0.txt, profile-t1.txt, profile-t2.txt
+outputs/cpu-budget/batch/frames/frame_000000.png
+outputs/cpu-budget/rejected-batch.patch
+outputs/cpu-budget/BleachRecomp-batch-rejected.exe
+
+Last account query: 50% weekly allowance remaining; purchased credit balance 0.

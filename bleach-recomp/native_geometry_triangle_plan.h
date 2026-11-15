@@ -52,13 +52,17 @@ static int bleach_triangle_prepare(unsigned char* ls,size_t capacity,uint32_t de
     j->projection.maximum._u32[2]=swap?z0._u32[0]:z1._u32[0];
     return ps3_geometry_triangles_valid(j);
 }
-static unsigned bleach_triangle_execute(unsigned char* ls,const bleach_triangle_plan* p) {
+static unsigned bleach_triangle_execute_mode(unsigned char* ls,const bleach_triangle_plan* p,int bounded) {
     ps3_geometry_triangles_result result;
-    ps3_geometry_triangles_unchecked(&p->job,&result);
+    if(bounded)ps3_geometry_triangles_bounded_unchecked(&p->job,&result);
+    else ps3_geometry_triangles_unchecked(&p->job,&result);
     ls[p->descriptor+0x190]=(unsigned char)(result.index_count>>8);
     ls[p->descriptor+0x191]=(unsigned char)result.index_count;
     ps3_geo_write_be32(ls+p->descriptor+0x58,p->index_address+result.aligned_index_bytes);
     return result.index_count;
+}
+static unsigned bleach_triangle_execute(unsigned char* ls,const bleach_triangle_plan* p) {
+    return bleach_triangle_execute_mode(ls,p,0);
 }
 #endif
 #endif

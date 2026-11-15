@@ -1,0 +1,134 @@
+Bounded exact CPU geometry -- 2026-11-15
+=======================================
+
+Outcome: retain the measured implementation. This is a moderate improvement,
+not a resolution of the CPU bottleneck. No GPU handoff/batching is enabled.
+
+Evidence used to choose the change
+---------------------------------
+The existing zero-drop Episode 10 trace contains 276 frame-release markers.
+Recorded phase 0x5110 returning to 0x574 sums to 16.7173 worker-wall ms per
+frame; vertex packing 0x4190 sums to 3.5356, vertex publication 0x2270 to
+1.8535. These are parallel, instrumented durations from the earlier trace,
+not current CPU counters or recoverable presentation latency. They prioritize
+projection/triangle selection over a rewrite justified by copying alone.
+Unrecorded call sites cannot be assigned zero runtime cost from this trace.
+
+The current scalar-compatible floating-point helpers check inputs and output
+overflow at EVERY operation. The replacement proves conservative magnitude
+bounds across a group before using the same hardware operations. This removes
+repeated exceptional-path checks while retaining exact numerical semantics.
+Unlike the earlier failed whole-stage CPU replacement, this changes the
+arithmetic cost of the complete stage, not only its register/context storage.
+
+Implementation and correctness contract
+--------------------------------------
+Reusable SDK header: runtime/spu/native_geometry_bounded.h.
+Title integration: native_geometry_triangle_runtime.h, existing validated
+call returning to 0x574. Original indices, visibility decisions, publication,
+draw ordering, fences and the rendering backend remain unchanged.
+
+Requirements remain AVX2/FMA and caller-owned MXCSR RTZ/DAZ/FTZ. The original
+SPU reciprocal LUT/interpolation/refinement is retained. Every fast operation
+still normalizes subnormal and negative-zero outputs. No fast-math relaxation,
+approximate reciprocal, changed culling or geometry quality reduction.
+
+Bounds (inclusive magnitudes):
+- Exact-composed transform <= 2^40 and positions <= 2^20 bound all clip
+  partial results below 2^62.
+- Refined reciprocal <= 2^40, scale <= 2^16 and offset <= 2^32 bound screen
+  operations below 2^119. Extended-range cases retain the original helpers.
+- Triangle screen coordinates <= 2^60 bound differences <= 2^61, products
+  <= 2^122 and area <= 2^123. Quantization remains the same operation/order.
+- Unsupported job constants take the original projection path. Exceptional
+  groups of four vertices use original arithmetic locally, without repeating
+  the complete job. The first prototype's whole-job retry was rejected in
+  the offline replay before spending a game launch on it.
+
+Native geometry is enabled by launcher/configuracao.json:
+BLEACH_NATIVE_TRIANGLES=1. Setting it to 0 retains the preceding generated
+path. Direct execution without the launcher's environment still follows the
+existing opt-in parser. Unsupported CPUs/jobs retain the existing fallback.
+
+Validation before and during the one game launch
+-----------------------------------------------
+- 12,000 exact differential synthetic cases: complete projected data, index
+  storage including untouched tails, counts and publication sizes. Includes
+  bounds, zeros, denormals, general exponent patterns, SPU extended values,
+  cancellation, cull modes and quantization. 10,600 jobs satisfy the initial
+  projection proof; 1,400 use whole-job fallback, with local fallback also
+  exercised. Both accepted and fallback results match the original helpers.
+- 33 original-game captures: all live non-stack LS bytes, descriptors and
+  returned count match, including the previously problematic menu capture.
+- Offline paired replay includes prepare/validation + stage execution:
+  32 gameplay captures: 6.000 -> 4.661 us/case; menu: 15.971 -> 11.744 us.
+  These microbenchmarks are admission evidence, not a game-FPS prediction.
+- Integrated run: 40 full-context differential checks pass, no MISMATCH.
+  Checks occur before the measured window. Existing captured gameplay cases
+  supplement this limited runtime sampling; this is not all-episode testing.
+- A gameplay screenshot confirms Episode 10. The run exits normally, code 0,
+  after 111.078 seconds. This does not establish that previous shutdown
+  defects are fixed.
+
+One within-process performance comparison
+----------------------------------------
+Episode 10 start, Shunsui stationary, 4K, 120 Hz target, V-Sync off,
+ten geometry workers, unrestricted CPU affinity. Original-index optimization
+is on in both conditions. No GPU handoff, stack sampling or function tracing.
+The private diagnostic alternates current and bounded stages every 240 actual
+presents. CPU time is recorded using GetProcessTimes in both conditions.
+
+Analysis fixed to 65--106 s from first present, complete consecutive A/B
+pairs only, removing 12 presents at each edge to exclude in-flight changes.
+Nine pairs, 1,944 measured frames per condition. Each latency/CPU delta is
+taken between adjacent presents, not from an instantaneous CPU percentage.
+
+                                  Current         Bounded
+Mean frame latency, ms             9.174343        8.894077
+FPS                              108.999634      112.434370
+Summed CPU ms/frame                72.828254       68.970229
+Normalized process CPU (20 CPUs)   39.6913%        38.7731%
+p99 frame latency, ms              11.2700         10.8894
+Mean draw submissions/frame      1210.3441       1196.4033
+
+Observed savings: 0.280265 ms/frame; +3.15% FPS; -3.858025 CPU ms/frame
+(-5.30%). Eight of nine pairs favor bounded latency; eight of nine favor
+bounded CPU work. Seven pairs improve both. This is a live nondeterministic
+scene: draws differ by approximately 1.15% in aggregate. Do not assign all
+variation to the optimization or claim a universal 5.30% reduction.
+Do not equate 3.86 parallel CPU ms saved with 3.86 ms of presentation latency.
+
+The production build removes alternating modes, trial timing globals and
+forced verification. It retains the exact tested bounded algorithm and the
+preceding production renderer. No further game launch was used for this
+instrumentation-only removal. Normal binary SHA-256:
+fe7c6de0ad27327b8175aefcd215a7bfbec83906066d2e56acb9c3737de63e74
+
+Delivery and remaining work
+---------------------------
+Local source and normal executable are ready. A separate local launcher uses
+this executable/configuration and the existing installation's auxiliary files;
+it shares the ordinary user options and save directory. It is a local test
+package, not a standalone redistribution. Program Files, GitHub and release
+installer were not changed. The previous normal executable is preserved.
+
+The result does not justify another round of small arithmetic variations.
+The earlier profile also has a nearly continuously running main thread;
+reducing parallel geometry work alone cannot remove that serial limit.
+Any next migration to persistent native geometry must include producer,
+validation and renderer costs and demonstrate both CPU and frame benefits.
+
+Reproduce the standalone test with the project's clang toolchain:
+clang -O2 -mavx2 -mfma -ffp-contract=off -Iruntime/spu -Iinclude
+  runtime/spu/tests/test_native_geometry_bounded.c -o test_bounded.exe
+
+Private evidence, relative to the Codex task workspace:
+outputs/cpu-budget/phase-callsite-cost.json
+outputs/cpu-bounded/test_bounded.exe, replay.c, replay.exe
+outputs/cpu-bounded/trial/: settings, logs, presents.csv, result.json, frames
+outputs/cpu-bounded/analyze_trial.py, comparison.json
+outputs/cpu-bounded/build_trial.py, build_production.py and build logs
+outputs/cpu-bounded/BleachRecomp.exe
+outputs/cpu-bounded/Jogar/Bleach Launcher.exe
+
+Last account query: 48% weekly allowance remaining; purchased credit balance 0.

@@ -1,6 +1,7 @@
 #ifndef PS3_NATIVE_GEOMETRY_TRIANGLES_H
 #define PS3_NATIVE_GEOMETRY_TRIANGLES_H
 #include "native_geometry_projection.h"
+#include "native_geometry_bounded.h"
 #if defined(__FMA__)
 /* Complete projection + stable triangle selection + aligned publication tail.
  * Indices are BE16 triangle-list data, compacted in place. No allocation,
@@ -34,8 +35,9 @@ static int ps3_geometry_triangles_valid(const ps3_geometry_triangles_job* j) {
     return 1;
 }
 /* Internal entry for an immutable, already validated plan. */
-static void ps3_geometry_triangles_unchecked(const ps3_geometry_triangles_job* j,ps3_geometry_triangles_result* result) {
-    ps3_geometry_project_unchecked(&j->projection);
+static void ps3_geometry_triangles_unchecked_mode(const ps3_geometry_triangles_job* j,ps3_geometry_triangles_result* result,int bounded) {
+    if(!bounded || !ps3_geometry_project_bounded_try(&j->projection))
+        ps3_geometry_project_unchecked(&j->projection);
     const u128 zero=spu_zero(),half=spu_ilhu(0x3f00);
     const u128 scale=spu_ilhu(j->quantization_scale==2?0x4000:0x3f80);
     unsigned kept=0,last_group_kept=0;
@@ -49,15 +51,31 @@ static void ps3_geometry_triangles_unchecked(const ps3_geometry_triangles_job* j
             const u128 vertex=ps3_skin4_load(j->projection.projected.data+index*16);
             x[k]._u32[lane]=vertex._u32[0];y[k]._u32[lane]=vertex._u32[1];clip[k]._u32[lane]=vertex._u32[2];
         }
-        const u128 dx1=spu_native_fp_fs(x[1],x[0]),dx2=spu_native_fp_fs(x[2],x[0]);
-        const u128 dy1=spu_native_fp_fs(y[1],y[0]),dy2=spu_native_fp_fs(y[2],y[0]);
-        u128 area=spu_native_fp_fms(dx1,dy2,spu_native_fp_fm(dy1,dx2));
+        int safe=bounded;
+        for(unsigned k=0;safe && k<3;k++)
+            safe=ps3_geo_magnitude(x[k],60,15) && ps3_geo_magnitude(y[k],60,15);
+        u128 area;
+        if(safe) {
+            /* Differences <= 2^61, products <= 2^122, area <= 2^123.
+             * Quantization uses scale <= 2 and also cannot overflow. */
+            const u128 dx1=ps3_geo_bounded_sub(x[1],x[0]),dx2=ps3_geo_bounded_sub(x[2],x[0]);
+            const u128 dy1=ps3_geo_bounded_sub(y[1],y[0]),dy2=ps3_geo_bounded_sub(y[2],y[0]);
+            area=ps3_geo_bounded_madd(dx1,dy2,spu_xor(ps3_geo_bounded_mul(dy1,dx2),spu_ilhu(0x8000)));
+            for(unsigned k=0;k<3;k++) {
+                qx[k]=spu_cflts(ps3_geo_bounded_madd(x[k],scale,half),173);
+                qy[k]=spu_cflts(ps3_geo_bounded_madd(y[k],scale,half),173);
+            }
+        }else {
+            const u128 dx1=spu_native_fp_fs(x[1],x[0]),dx2=spu_native_fp_fs(x[2],x[0]);
+            const u128 dy1=spu_native_fp_fs(y[1],y[0]),dy2=spu_native_fp_fs(y[2],y[0]);
+            area=spu_native_fp_fms(dx1,dy2,spu_native_fp_fm(dy1,dx2));
+            for(unsigned k=0;k<3;k++) {
+                qx[k]=spu_cflts(spu_native_fp_fma(x[k],scale,half),173);
+                qy[k]=spu_cflts(spu_native_fp_fma(y[k],scale,half),173);
+            }
+        }
         if(j->cull==2)area=spu_xor(area,spu_ilhu(0x8000));
         const u128 backface=spu_fcgt(area,zero);
-        for(unsigned k=0;k<3;k++) {
-            qx[k]=spu_cflts(spu_native_fp_fma(x[k],scale,half),173);
-            qy[k]=spu_cflts(spu_native_fp_fma(y[k],scale,half),173);
-        }
         last_group_kept=0;
         for(unsigned lane=0;lane<lanes;lane++) {
             const unsigned all=clip[0]._u32[lane]&clip[1]._u32[lane]&clip[2]._u32[lane];
@@ -92,6 +110,12 @@ static void ps3_geometry_triangles_unchecked(const ps3_geometry_triangles_job* j
     for(unsigned byte=0;byte<16 && tail_word+byte<written;byte++)
         j->indices.data[tail_word+byte]=last_group[16+((byte+16-alignment)&15u)];
     *result=(ps3_geometry_triangles_result){kept,(kept*2+15)&~15u,written};
+}
+static void ps3_geometry_triangles_unchecked(const ps3_geometry_triangles_job* j,ps3_geometry_triangles_result* result) {
+    ps3_geometry_triangles_unchecked_mode(j,result,0);
+}
+static void ps3_geometry_triangles_bounded_unchecked(const ps3_geometry_triangles_job* j,ps3_geometry_triangles_result* result) {
+    ps3_geometry_triangles_unchecked_mode(j,result,1);
 }
 static int ps3_geometry_triangles(const ps3_geometry_triangles_job* j,ps3_geometry_triangles_result* result) {
     if(!result || !ps3_geometry_triangles_valid(j))return 0;
