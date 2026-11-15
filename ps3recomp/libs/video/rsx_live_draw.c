@@ -8169,12 +8169,6 @@ static u32 topology_index_count(u32 prim)
     return rsx_vertex_topology_index_count(prim, dc.n_source_refs, dc.cuts, dc.n_cuts);
 }
 
-static void write_topology_indices(u32 prim, u32* indices)
-{
-    rsx_vertex_write_topology_indices(prim, dc.n_source_refs, dc.cuts, dc.n_cuts,
-        dc.refs_remapped ? dc.ref_remap.occurrence_to_unique : NULL, indices);
-}
-
 /* SET_SHADE_MODE FLAT (GL_FLAT): RSX colours a whole primitive from its last
  * vertex, as GL does; D3D12 uses the first. libfont's vector glyphs depend on
  * it: the vertex program gives the vertices that join one contour to the next
@@ -8193,27 +8187,6 @@ static int ld_flat_shading(void)
     if (on < 0) { const char* e = getenv("RSX_FLAT_SHADING"); on = !(e && e[0] == '0'); }
     return on && rsx_dsp_reg(&g.rsx, 0x0368u /* SET_SHADE_MODE */) == 0x1D00u;
 }
-static void ld_flat_provoking_first(u32 prim, u32* indices, u32 count)
-{
-    switch (prim) {
-    case RSX_PRIMITIVE_LINE_STRIP:
-        for (u32 i = 0; i + 1 < count; i += 2) {
-            const u32 t = indices[i]; indices[i] = indices[i + 1]; indices[i + 1] = t;
-        }
-        break;
-    case RSX_PRIMITIVE_TRIANGLES:
-    case RSX_PRIMITIVE_TRIANGLE_STRIP:
-    case RSX_PRIMITIVE_TRIANGLE_FAN:
-        for (u32 i = 0; i + 2 < count; i += 3) {
-            const u32 last = indices[i + 2];
-            indices[i + 2] = indices[i + 1]; indices[i + 1] = indices[i]; indices[i] = last;
-        }
-        break;
-    default:
-        break;
-    }
-}
-
 /* YZ_PERF_PROFILE: time between marks inside a draw's preparation; stage k is the
  * span ending at LD_STAGE(k). Printed every 20000 completed draws. */
 #if defined(YZ_PERF_PROFILE)
@@ -8879,8 +8852,12 @@ static void sink_end_geometry_impl(void* user, const rsx_dispatch* r,const rsx_g
             (size_t)draw_vb_bytes);
     if (indexed && !native_geometry) {
         u32* topology = (u32*)((u8*)g.frame->ib_mapped + g.frame->ib_used);
-        write_topology_indices(prim, topology);
-        if (ld_flat_shading()) ld_flat_provoking_first(prim, topology, n_tri);
+        /* The upload heap is write-combined: finish ordering before emitting
+         * indices, rather than reading the mapped GPU buffer back on the CPU. */
+        rsx_vertex_write_topology_indices_ordered(prim, dc.n_source_refs,
+            dc.cuts, dc.n_cuts,
+            dc.refs_remapped ? dc.ref_remap.occurrence_to_unique : NULL,
+            ld_flat_shading(), topology);
     }
 
 #if defined(YZ_PERF_PROFILE)

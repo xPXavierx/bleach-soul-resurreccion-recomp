@@ -155,6 +155,15 @@ void rsx_vertex_write_topology_indices(u32 primitive, u32 source_refs,
                                       const u32* cuts, u32 cut_count,
                                       const u32* occurrence_to_unique, u32* indices);
 
+/* Same expansion, with the last RSX provoking vertex moved to the first
+ * position for D3D12 flat line strips and triangles/strips/fans. Winding and
+ * restart boundaries are unchanged; polygons and quads keep their old order.
+ * Destination is write-only and must not overlap cuts or the remap. */
+void rsx_vertex_write_topology_indices_ordered(u32 primitive, u32 source_refs,
+                                      const u32* cuts, u32 cut_count,
+                                      const u32* occurrence_to_unique,
+                                      int last_provoking_first, u32* indices);
+
 /* Public for focused format/endian tests. */
 int rsx_vertex_decode_element(
     u32 type, u32 size, const u8* source, float out[4]);

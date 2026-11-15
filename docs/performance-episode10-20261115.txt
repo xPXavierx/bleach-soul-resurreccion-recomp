@@ -1,0 +1,144 @@
+Episode 10 CPU investigation -- 2026-11-15
+=========================================
+
+Scope
+-----
+Base: 6d79cb0dc70ecccd348423c53664e6dd0abbca4d (v1.2 audio/V-Sync).
+Episode 10, Shunsui, initial rooftop, stationary player. 3840x2160,
+120 Hz simulation/render target, V-Sync off, borderless, unrestricted CPU
+affinity, 10 geometry workers. RTSS was loaded in every run. This does not
+validate later combat, all hardware, or complete removal of stutter.
+Only three launches: baseline, candidate, then alternating old/new code in
+one process to distinguish a small real improvement from inter-run noise.
+
+Confirmed defect and retained change
+------------------------------------
+The D3D12 index buffer uses a mapped UPLOAD heap. The old flat-shading
+provoking-vertex conversion read indices back from this write-combined
+destination, rotated them, and wrote them again. It occupied 10.27% of
+busy render-thread samples in the baseline (not 10.27% of frame time).
+
+The shared topology emitter now writes the final vertex order directly.
+No destination reads, temporary buffer, allocation, or extra copy is needed.
+The original shared entry point preserves its ordering for other backends.
+This fixes the buffer-access pattern across the affected primitive classes,
+without a game-specific exception or changing worker count.
+
+Microsoft documents the CPU-read penalty for UPLOAD/write-combined heaps:
+https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12resource-map
+
+Observed frame times (successful presents, wall clock)
+----------------------------------------------------
+Separate executions, clean 98--120 s window:
+                         old          new
+Mean ms/frame            10.7523      10.1869
+FPS                      93.0037      98.1649
+p99 ms                   13.7883      12.8716
+Maximum ms               18.7004      20.1561
+Mean submitted draws     1251.98      1244.00
+
+Within-process confirmation, alternating every 240 guest frames, 65--110 s
+from first present; only complete blocks; discard 3 boundary frames at each
+end. No stack sampling or function tracing was enabled in this run.
+                         old          new
+Frames                   2106         1872
+Mean ms/frame            10.7104      10.1218
+FPS                      93.3671      98.7963
+p99 ms                   15.6362      13.9263
+Maximum ms               22.5431      18.9449
+Mean submitted draws     1192.43      1187.56
+
+Difference: 0.5886 ms/frame, +5.82% FPS. Seven of eight adjacent new/old
+pairs improved; one was effectively unchanged (-0.16% FPS). Individual
+pairs varied from -0.16% to +12.54%; animation and scene workload still
+vary. This is evidence of a modest improvement, not a universal 5.82%
+guarantee. The alternating run used the same copied save and scripted route;
+the separate baseline/candidate gameplay was visually checked. There was
+no additional gameplay screenshot in the alternating run.
+
+The new clean mean remains about 1.79 ms above the 8.333 ms budget for
+120 FPS. Larger spikes remain. The separate-run maximum did not improve.
+No claim of complete stutter resolution or 120 FPS is justified.
+
+Structural priorities, ranked by observed frame regions
+------------------------------------------------------
+The baseline 90--93 s trace has 4,042,598 events, zero dropped events, and
+275 complete release-to-release intervals. Instrumentation adds overhead;
+these values locate work and are not clean benchmark timings. Partition:
+
+1. HIGH impact / HIGH urgency: geometry processing, 5.965 ms/frame elapsed
+   with at least one of 10 geometry workers active; about 793 jobs/frame.
+   Two generated routines (job de1065fcb7151ac3, 0x4D48 and the 0x5138
+   region) account for 16.03% and 15.95% of active geometry samples.
+   Next action: inspect their data flow, repeated conversions, and materialized
+   register transfers in the generator. Determine which work repeats or can
+   be replaced by a validated native block. Private generated game code must
+   not be committed to the public repository.
+   Evidence limit: worker samples are not critical-path timing. Multiplying
+   32% by 5.965 ms gives only a roughly 1.91 ms research ceiling under strong
+   assumptions, NOT a predicted gain. First establish whether the affected
+   work is on the final-finishing jobs and whether removing it shortens that
+   path. Do not spend on an implementation justified by that product alone.
+
+2. HIGH impact / HIGH urgency: 3.367 ms/frame after the last geometry job
+   until frame-slot release. Includes remaining submission, synchronization,
+   and scheduling; not an exclusive render CPU measurement. The corrected
+   index upload is one measured waste in this pipeline. FIFO walking and
+   dispatch still dominate active render samples. Before another change,
+   establish the exclusive hot work in this tail from existing timestamps.
+   Do not count the full 7.336 ms FIFO drain as additive: it overlaps geometry
+   and its timer begins before acquiring a lock. Another submission thread
+   previously regressed performance and is not justified by this capture.
+
+3. MEDIUM impact / LOWER urgency: 1.518 ms/frame from the preceding release
+   to the first geometry job. This region includes scene production and
+   scheduling/pacing, not necessarily 1.518 ms of removable CPU computation.
+   Main-thread samples contain pacing and clock reads. Do not replace these
+   waits or remove game timing without proving they delay needed production.
+
+Together these disjoint baseline regions equal 10.850 ms/frame. Render work
+overlaps geometry. The roughly 55.7 ms sum across workers is NOT frame
+latency and must never be used as the potential FPS gain.
+
+Deferred / evidence insufficient
+-------------------------------
+- More geometry lanes, larger resident caches, FIFO wake tweaks and splitting
+  FIFO preparation into another thread were already tested in Claude's notes;
+  no consistent gain, or a regression. Do not repeat without new evidence.
+- RTSS/Present/driver samples are real, but do not prove the overlay causes the
+  remaining stutters. No global overlay settings or unrelated apps were changed.
+- Current evidence does not distinguish every remaining spike between scene
+  work, scheduling, synchronization and external hooks. No fabricated cause.
+- Candidate function trace overflowed (54,755 dropped events). Exclude it
+  from precise before/after pipeline claims; the zero-drop baseline is used
+  above. Clean frame windows and the alternating test are unaffected.
+
+Validation and delivery state
+-----------------------------
+- Existing topology golden/remap checks and 8,385 restart/bounds/winding
+  cases passed, plus 117,390 ordered/flat/restart/remap equivalence cases.
+  The standalone link used three abort-only stubs for unused dispatch APIs;
+  no live dispatch behavior is covered by that unit test.
+- Candidate rendered Episode 10 and UI successfully. No game logic, audio,
+  V-Sync setting, resolution, or hardware-affinity change in the candidate.
+- Baseline and alternating builds logged the same access violation during
+  automatic benchmark shutdown after metric flush. Candidate did not log it.
+  It is an existing shutdown issue; do not claim all three runs were crash-free.
+- Production candidate contains no old/new toggle. The alternating diagnostic
+  executable is private and must not be shipped.
+- Tested candidate SHA-256:
+  69f710f4ff82547766ac03af2c614b1d80cccfa9a7a6768a61204b074cbfb2f2
+- Installed game and published release remain v1.2. These CPU changes are
+  local and ready for review; not a claim that the release already includes them.
+
+Local evidence (relative to the Codex task workspace)
+----------------------------------------------------
+outputs/cpu-episode10/comparison.json
+outputs/cpu-episode10/ab-comparison.json
+outputs/cpu-episode10/pipeline-summary.json
+outputs/cpu-episode10/analyze_ab.py
+outputs/cpu-episode10/analyze_pipeline.py
+outputs/cpu-episode10/{baseline,ordered,ab}/presents.csv
+outputs/cpu-episode10/baseline/{timeline.txt,samples.txt,profile-lanes.txt,
+                              profile-main.txt,profile-render.txt}
+outputs/cpu-episode10/BleachRecomp.exe (production candidate)

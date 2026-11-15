@@ -24,6 +24,42 @@ static void golden(u32 prim, u32 n, const u32* cuts, u32 nc,
     CHECK(storage[0] == 0xCCCCCCCC && storage[count + 1] == 0xCCCCCCCC);
 }
 
+/* Legacy post-pass on CPU memory: the new upload writer must match it. */
+static unsigned ordered_cases(void)
+{
+    const u32 prims[] = {RSX_PRIMITIVE_LINE_STRIP, RSX_PRIMITIVE_TRIANGLES,
+        RSX_PRIMITIVE_TRIANGLE_STRIP, RSX_PRIMITIVE_TRIANGLE_FAN,
+        RSX_PRIMITIVE_POLYGON, RSX_PRIMITIVE_QUAD_STRIP, RSX_PRIMITIVE_QUADS};
+    unsigned cases = 0;
+    for (u32 p = 0; p < sizeof prims / sizeof *prims; ++p)
+    for (u32 n = 0; n <= 128; ++n) for (u32 split = 0; split <= n; ++split)
+    for (u32 mapped = 0; mapped < 2; ++mapped) {
+        u32 expected[512], out[512], remap[128];
+        for (u32 i = 0; i < n; ++i) remap[i] = (i * 7u) % 13u;
+        u32 count = rsx_vertex_topology_index_count(prims[p], n, &split, 1);
+        const u32* map = mapped ? remap : NULL;
+        memset(out, 0xCC, sizeof out);
+        rsx_vertex_write_topology_indices(prims[p], n, &split, 1, map, expected);
+        if (prims[p] == RSX_PRIMITIVE_LINE_STRIP) {
+            for (u32 i = 0; i + 1 < count; i += 2) {
+                u32 a = expected[i]; expected[i] = expected[i+1]; expected[i+1] = a;
+            }
+        } else if (prims[p] == RSX_PRIMITIVE_TRIANGLES ||
+                   prims[p] == RSX_PRIMITIVE_TRIANGLE_STRIP ||
+                   prims[p] == RSX_PRIMITIVE_TRIANGLE_FAN) {
+            for (u32 i = 0; i + 2 < count; i += 3) {
+                u32 a = expected[i], b = expected[i+1], c = expected[i+2];
+                expected[i] = c; expected[i+1] = a; expected[i+2] = b;
+            }
+        }
+        rsx_vertex_write_topology_indices_ordered(prims[p], n, &split, 1, map, 1, out + 1);
+        CHECK(out[0] == 0xCCCCCCCC && out[count + 1] == 0xCCCCCCCC);
+        CHECK(memcmp(expected, out + 1, count * sizeof(u32)) == 0);
+        ++cases;
+    }
+    return cases;
+}
+
 int main(void)
 {
     const u32 quad[] = {0,1,2,1,3,2,2,3,4,3,5,4};
@@ -77,5 +113,6 @@ int main(void)
     }
     CHECK(rsx_vertex_topology_index_count(RSX_PRIMITIVE_QUAD_STRIP, 32, NULL, 0) == 90);
     printf("PASS shared topology: %u restart/bounds/winding cases; golden/remap tests for all accepted classes.\n", cases);
+    printf("PASS ordered upload: %u flat/restart/remap equivalence cases.\n", ordered_cases());
     return 0;
 }

@@ -544,10 +544,19 @@ static u32 shared_topology_vertex(const u32* occurrence_to_unique, u32 occurrenc
     return occurrence_to_unique ? occurrence_to_unique[occurrence] : occurrence;
 }
 
-void rsx_vertex_write_topology_indices(u32 primitive, u32 source_refs,
+/* Upload destinations may be write-combined. Emit the final provoking-vertex
+ * order directly: never read or rotate indices after writing the destination. */
+static void shared_topology_triangle(u32* out, u32 a, u32 b, u32 c, int last_first)
+{
+    out[0] = last_first ? c : a;
+    out[1] = last_first ? a : b;
+    out[2] = last_first ? b : c;
+}
+
+void rsx_vertex_write_topology_indices_ordered(u32 primitive, u32 source_refs,
                                             const u32* cuts, u32 cut_count,
                                             const u32* occurrence_to_unique,
-                                            u32* indices)
+                                            int last_provoking_first, u32* indices)
 {
     u32 write = 0;
     const u32 segments = cut_count + 1;
@@ -557,15 +566,23 @@ void rsx_vertex_write_topology_indices(u32 primitive, u32 source_refs,
             u32 begin, count;
             rsx_restart_segment_bounds(cuts, cut_count, source_refs, s, &begin, &count);
             for (u32 i = 1; i < count; i++) {
-                indices[write++] = shared_topology_vertex(occurrence_to_unique, begin + i - 1u);
-                indices[write++] = shared_topology_vertex(occurrence_to_unique, begin + i);
+                const u32 a = shared_topology_vertex(occurrence_to_unique, begin + i - 1u);
+                const u32 b = shared_topology_vertex(occurrence_to_unique, begin + i);
+                indices[write++] = last_provoking_first ? b : a;
+                indices[write++] = last_provoking_first ? a : b;
             }
         }
         break;
     case RSX_PRIMITIVE_TRIANGLES: {
         const u32 count = source_refs - source_refs % 3u;
-        for (u32 o = 0; o < count; o++)
-            indices[write++] = shared_topology_vertex(occurrence_to_unique, o);
+        for (u32 o = 0; o < count; o += 3u) {
+            shared_topology_triangle(indices + write,
+                shared_topology_vertex(occurrence_to_unique, o),
+                shared_topology_vertex(occurrence_to_unique, o + 1u),
+                shared_topology_vertex(occurrence_to_unique, o + 2u),
+                last_provoking_first);
+            write += 3u;
+        }
         break;
     }
     case RSX_PRIMITIVE_TRIANGLE_STRIP:
@@ -577,12 +594,12 @@ void rsx_vertex_write_topology_indices(u32 primitive, u32 source_refs,
             /* Odd triangles swap their first two vertices, so the whole strip
              * keeps one winding. */
             for (u32 i = 0; i + 2 < count; i++) {
-                indices[write++] = shared_topology_vertex(
-                    occurrence_to_unique, begin + i + (i & 1u));
-                indices[write++] = shared_topology_vertex(
-                    occurrence_to_unique, begin + i + 1u - (i & 1u));
-                indices[write++] = shared_topology_vertex(
-                    occurrence_to_unique, begin + i + 2u);
+                shared_topology_triangle(indices + write,
+                    shared_topology_vertex(occurrence_to_unique, begin + i + (i & 1u)),
+                    shared_topology_vertex(occurrence_to_unique, begin + i + 1u - (i & 1u)),
+                    shared_topology_vertex(occurrence_to_unique, begin + i + 2u),
+                    last_provoking_first);
+                write += 3u;
             }
         }
         break;
@@ -596,9 +613,12 @@ void rsx_vertex_write_topology_indices(u32 primitive, u32 source_refs,
                                        &begin, &count);
             if (count < 3) continue;
             for (u32 i = 1; i + 1 < count; i++) {
-                indices[write++] = shared_topology_vertex(occurrence_to_unique, begin);
-                indices[write++] = shared_topology_vertex(occurrence_to_unique, begin + i);
-                indices[write++] = shared_topology_vertex(occurrence_to_unique, begin + i + 1u);
+                shared_topology_triangle(indices + write,
+                    shared_topology_vertex(occurrence_to_unique, begin),
+                    shared_topology_vertex(occurrence_to_unique, begin + i),
+                    shared_topology_vertex(occurrence_to_unique, begin + i + 1u),
+                    last_provoking_first && primitive == RSX_PRIMITIVE_TRIANGLE_FAN);
+                write += 3u;
             }
         }
         break;
@@ -639,3 +659,11 @@ void rsx_vertex_write_topology_indices(u32 primitive, u32 source_refs,
     }
 }
 
+
+void rsx_vertex_write_topology_indices(u32 primitive, u32 source_refs,
+                                     const u32* cuts, u32 cut_count,
+                                     const u32* occurrence_to_unique, u32* indices)
+{
+    rsx_vertex_write_topology_indices_ordered(primitive, source_refs, cuts,
+        cut_count, occurrence_to_unique, 0, indices);
+}
