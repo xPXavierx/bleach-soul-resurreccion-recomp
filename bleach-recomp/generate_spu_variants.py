@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import json
 import sys
-from generate_native_kernels import promote, VALUE_OPS
+from generate_native_kernels import promote, lower_native_data_ops, VALUE_OPS
 
 def install_skin4(source):
     """Replace only the bulk of the proven four-influence loop; retain its tail.
@@ -178,6 +178,12 @@ def generate(source: Path, output: Path, sdk_tools: Path, register_writeback=Fal
             wrapper += f'#include "{kernel_header.resolve().as_posix()}"\n'
             raw=lifted.read_text(encoding="utf-8")
             promoted, selected = promote(raw, state_scheduler=schedule_writeback if register_writeback else None)
+            # Episode 10 measurements: keep exact vector data operations in
+            # the two hot kernels. Whole-CFG promotion did not add a consistent
+            # gain; leave its separate opt-in gate and reference path intact.
+            promoted = lower_native_data_ops(promoted, (
+                prefix+'_spu_func_00004D48_native',
+                prefix+'_spu_func_00005138_cfg_region_0_legacy_region_2_native'))
             entry=prefix+'_spu_func_000098E0'
             closure,phase_report=closed_phase(raw,entry,prefix+'_spu_func_00009908',
                 {prefix+'_spu_func_'+n for n in ('00001148','00001160','00001188','00001190','000011A0','00001AE8')},

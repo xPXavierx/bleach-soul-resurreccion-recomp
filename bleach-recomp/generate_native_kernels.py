@@ -31,6 +31,36 @@ LABEL = re.compile(r'([A-Za-z_]\w*):')
 BRANCH = re.compile(r'(?:if \(ctx->gpr\[\d+\]\._[us](?:16|32)\[\d+\] (?:==|!=) 0\) )?goto (\w+);')
 
 
+def lower_native_data_ops(source, kernels):
+    """Lower measured pure kernels to exact x86 data operations.
+
+    Only call this for an AVX2 translation unit after promotion. References,
+    unsegmented fallbacks and control-flow boundaries remain untouched. The
+    allowlist is profile-driven; no SPU calling-convention state is discarded.
+    """
+    wanted = set(kernels)
+    found = set()
+    pattern = re.compile(r'^static void (\w+_native)\(spu_context\* ctx\) \{\n(.*?)^}', re.M | re.S)
+    operations = re.compile(r'\bspu_(cntb|rotqmby|rotqmbybi|rotqmbyi|gb|gbh|gbb|frest)\(')
+
+    def replace(match):
+        name, body = match.groups()
+        if name not in wanted:
+            return match[0]
+        if name in found:
+            raise ValueError(f'Duplicate native data kernel: {name}')
+        found.add(name)
+        body, count = operations.subn(lambda m: f'spu_native_data_{m[1]}(', body)
+        if not count:
+            raise ValueError(f'No data operations in profiled kernel: {name}')
+        return f'static void {name}(spu_context* ctx) {{\n{body}}}'
+
+    result = pattern.sub(replace, source)
+    if found != wanted:
+        raise ValueError(f'Missing native data kernels: {sorted(wanted-found)}')
+    return ('#include "spu_native_data_x86.h"\n' + result) if found else result
+
+
 def pure_region_line(line):
     """Accept only a complete value assignment or private-LS quadword store."""
     stripped = line.strip()

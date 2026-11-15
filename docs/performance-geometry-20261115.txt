@@ -1,0 +1,115 @@
+Geometry kernels 0x4D48 / 0x5138 -- 2026-11-15
+=============================================
+
+Starting point: d44a2cf (includes the validated write-only index upload fix).
+This investigation used the existing Episode 10 trace and ONE game launch.
+No new baseline launch, global affinity change, or resolution reduction.
+
+Evidence and decision
+---------------------
+The two kernels account for 31.98% of busy geometry-worker samples. Resolving
+the samples to inlined helpers revealed scalar byte-shift and byte-popcount
+loops, scalar reciprocal LUT extraction, and gather operations within them.
+This identifies unnecessary scalar work in otherwise vectorized code; it
+does not imply that 31.98% of frame latency can be eliminated.
+
+The zero-drop baseline trace contains the enclosing 0x5110 phase in the
+last-finishing geometry job in all 275 analyzed frames. That job averaged
+134.24 us; its 0x5110 phase averaged 51.45 us. These are per-job wall-clock
+durations, not additive per-frame savings. The optimization affects the
+throughput of many jobs, including this final dependency.
+
+Retained: exact vector lowering inside the two measured pure kernels.
+- Per-byte count uses two nibble-table vector lookups, with no scalar loop.
+- Masked quadword byte shifts use one vector permutation and its zero mask.
+- Word/halfword/byte gathers use permutations and mask extraction.
+- Reciprocal estimate uses the ORIGINAL integer LUT and exponent rules,
+  including zero, denormals, and SPU extended exponents. No approximate
+  IEEE reciprocal or relaxed floating-point semantics is substituted.
+- Public scalar references and all surrounding register/LS state handling
+  are unchanged. CPU selection remains the existing AVX2/FMA dispatch.
+
+The reusable operation implementations live in the ps3recomp SPU runtime.
+The generator takes an explicit set of measured kernel names, rejects missing
+or duplicate targets, and leaves references and other kernels untouched.
+It currently selects only the two kernels measured here.
+
+Not retained: enabling whole-control-flow register promotion for 0x5138.
+It passed differential correctness checks but added only 0.055 ms/frame
+over vector lowering in aggregate, with two of six cycles slower. This is
+not sufficient evidence to enable the more extensive change. Its existing
+experimental gate remains unchanged.
+
+One within-process comparison
+-----------------------------
+Episode 10 start, Shunsui on the rooftop, stationary player; 4K, 120 Hz
+simulation/render target, V-Sync off, 10 geometry workers, all CPUs available.
+RTSS remained loaded. Screenshot confirms the scene. Workload varies with
+animation and AI even without input; this is not a full combat validation.
+
+The private diagnostic executable alternated these three paths every 240
+guest frames. Analysis uses 85--130 s from first present, complete blocks
+only, discarding 12 frames at each edge to exclude cross-mode in-flight work.
+No function tracing, stack sampling, or screenshot capture in that window.
+Differential correctness checks are limited to the earlier part of the run.
+
+                              Current     Vector       Vector + whole CFG
+Mean ms/frame                 9.85792     9.70475      9.64958
+FPS                           101.441     103.042      103.631
+p99 ms                        12.0738     11.5502      11.7104
+Maximum ms                    14.0749     13.5226      13.0569
+Frames                        1512        1296         1296
+Mean draw submissions         1116.36     1122.69      1121.86
+
+Retained path: -0.15317 ms/frame, +1.58% FPS. Five of six consecutive
+three-mode cycles favored vector lowering over current; one was -0.35%.
+This is a SMALL observed improvement, not evidence of a major bottleneck
+being removed, and not a universal FPS guarantee. Do not compare these
+103 FPS directly with the previous run's 98 FPS: scene timing/work differs.
+
+Validation
+----------
+1,341,696 exact vector comparisons passed against unchanged scalar helpers:
+all byte values and shifts, every one-hot bit position, every reciprocal
+exponent/LUT-index/sign combination, discarded fraction bits, and random
+128-bit inputs. The reciprocal is compared as bits, not with a tolerance.
+Standalone reproduction from ps3recomp with the project's clang toolchain:
+clang -O2 -mavx2 -mfma -Iruntime/spu -Iinclude
+  runtime/spu/tests/test_spu_native_data_x86.c -o test_spu_native_data.exe
+Then run test_spu_native_data.exe on an AVX2-capable CPU.
+
+The game logged successful differential checks on all 10 geometry workers
+for each of the two vector kernels and the whole-CFG experiment (at least
+30 confirmed comparisons). No mismatch was logged. Checks compare all
+registers, all local store, PC/status, trampoline result and MXCSR state.
+
+The final production source is checked against the exact measured vector
+bodies; all source outside those two bodies remains unchanged except the
+new header include. It contains neither mode switching nor extra verification
+or benchmark controls. Whole-CFG activation is excluded.
+
+Prioritization after this result
+-------------------------------
+The reusable vector correction is retained, but these remaining scalar data
+helpers are not a high-impact optimization target. Do not spend additional
+game launches on small variations of them, worker counts or CFG settings.
+Most sampled kernel work remains arithmetic, shuffles, data loads and exact
+floating-point handling. Further large claims require evidence for reducing
+the amount of geometry work (or a larger measured serial tail), not merely
+relabeling a function's entire sampled share as removable cost.
+
+Local evidence relative to the Codex task workspace:
+outputs/cpu-geometry/critical-evidence.json
+outputs/cpu-geometry/hot-addresses.json
+outputs/cpu-geometry/inline-hotspots.txt
+outputs/cpu-geometry/modes-comparison.json
+outputs/cpu-geometry/modes/presents.csv
+outputs/cpu-geometry/modes/run.stderr.log
+outputs/cpu-geometry/modes/frames/frame_000001.png
+outputs/cpu-geometry/build_production.py
+outputs/cpu-geometry/BleachRecomp.exe
+Candidate SHA-256:
+a86c73418951a0deb347f4818bddb1a3ba088ca3689c671e91ec56589a995089
+
+The source and candidate are local. Installed game, GitHub release and issues
+have not been changed by this investigation.
