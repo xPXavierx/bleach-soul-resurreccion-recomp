@@ -1,0 +1,113 @@
+CPU: two rejected main-thread candidates — 2026-11-15
+
+Outcome
+No expressive performance improvement. Neither candidate is enabled, committed
+as runtime code, installed or published. The local normal build remains the
+bounded-geometry version from e1e508b. Do not repeat these experiments or expand
+them across the entire lift based on their synthetic correctness results.
+
+Measurement
+One 110-second Episode 10 run per candidate. 4K, same saved route and stationary
+Shunsui start; 120 Hz configuration, V-Sync off, unrestricted CPU, ten workers.
+Each executable alternated reference/candidate every 240 actual presentations.
+Analyze complete paired blocks at 65–106 s from first present; discard 12
+presentations at each edge. Nine pairs, 1,944 measured frames per mode per run.
+GetProcessTimes gives summed process CPU time per presented frame. That sum is
+NOT wall-clock frame latency and cannot be directly converted to an FPS gain.
+No tracing/sampling ran in these timing windows. Scene animation still varies.
+
+1. Native fused math
+67 generated PPU functions in five translation units retained identical guest
+register/memory/call operations, with an AVX2/FMA function variant and guarded
+fallback. The matrix VMX operation used four hardware lanes rather than four
+scalar libm calls. No fast-math or approximation was enabled.
+
+                     Reference           Candidate
+Frame time            8.966072 ms         8.893291 ms
+FPS                 111.53156           112.44431
+Process CPU/frame    68.632652 ms        68.664802 ms
+Draws/frame        1215.04835          1195.68570
+
+Seven of nine latency pairs favored the candidate; only five CPU pairs did.
+The five pairs with less than 2% draw-count difference saved just 0.02678 ms
+on average. No convincing improvement in total CPU work. REJECTED.
+
+Correctness: 160,000 vector cases + destination alias cases + scalar FMA cases
+across 16 MXCSR configurations; 1,000 complete matrix contexts and guest-memory
+comparisons (including overlapping input/output). All passed. These tests do
+not establish a frame-time benefit. A shutdown crash message followed the first
+run despite process exit code 0; successful exit must not erase that caveat.
+
+2. Preclassified RAM pages
+The existing profile was symbolized with inline frames, rather than assigning
+all cost to the enclosing generated function. Of 1,225 busy main-lane samples,
+438 (35.76%) included vm_st_ok/vm_inl_ok; 754 were in ppu_recomp.h. These are
+sample shares, NOT measured milliseconds or proof of a serial bottleneck.
+
+A 1 MiB map classified fully ordinary 4 KiB RAM pages at boot. SPU reservation
+registration revoked direct-write eligibility for the entire page before
+publishing a first reservation on a line. Boundaries, MMIO/HLE regions, watched
+accesses, and reserved pages retained the reference accessors. No memory store,
+ordering, guest-register update, or scene work was removed.
+
+113 sampled PPU functions were specialized, covering 304 of the 438 guard
+samples (69.4%). The trial logged successful map initialization. The old math,
+bounded geometry, and original-index renderer remained active in both modes.
+
+                     Reference           Candidate
+Frame time            8.798765 ms         8.722796 ms
+FPS                 113.65231           114.64214
+Process CPU/frame    67.885159 ms        68.343300 ms
+Draws/frame        1224.25669          1193.86831
+
+Seven of nine latency pairs favored the candidate; five CPU pairs did.
+In the seven pairs with less than 2% draw-count difference the average latency
+saving was only 0.02218 ms and CPU work increased 0.70271 ms/frame. REJECTED.
+Do not interpret the approximately 1 FPS headline difference as a useful gain.
+
+Correctness: 2,000,000 access-eligibility proofs over VM sizes, HLE placements,
+boundaries and prior/new reservations. 200,000 actual read/write comparisons
+also matched full RAM and slow-path call counts, including diagnostic flags
+and unaligned accesses. All passed. No second performance run was warranted.
+
+Decision for the next structural change
+Do not pursue more math instruction tuning, page-table tuning, or extend these
+variants to the entire generated program. High sampled cost alone did not
+predict recoverable frame time in either case.
+
+Priority 1: establish the CURRENT geometry producer/worker/renderer dependency
+chain and exclusive CPU costs per presented frame, with thread IDs tied to
+their roles. The older budget measured 52.98 summed CPU ms in ten similar
+workers out of 73.74 total, but this predates bounded geometry and lacks a
+direct TID-to-role join. Do not call 52.98 the current cost or available FPS gain.
+Reuse the existing traces first; only collect missing attribution once.
+
+Priority 2: remove a complete geometry representation/publication stage, rather
+than making its translated operations cheaper. A candidate must name which
+buffers, copies, tasks and dependencies disappear, and give its removable CPU
+cost separately from its contribution to the critical path, before building.
+
+The prior partial GPU-visibility experiment is NOT a solution to repeat:
+it retained CPU geometry and produced extra degenerate draws/validation work.
+An eventual GPU path would require ownership of a complete geometry family,
+resident inputs/outputs and GPU draw counts without per-draw CPU readback.
+No speedup or delivery estimate for that redesign has been established here.
+
+Do not skip func_0027B7E0 merely because a render-slot acquisition later fails.
+It includes camera/effect state; rejected scene attempts are not automatically
+discardable work. This run recorded 10,746 scene attempts, 8,399 simulation
+ticks, 8,015 accepted and 2,731 rejected submissions over the WHOLE run. Menu
+time is included; 25% rejection is not evidence that 25% of gameplay CPU can
+be removed. Preserving simulation and camera behavior remains mandatory.
+
+Private reproducibility artifacts (relative to the task workspace, not repo)
+outputs/cpu-main/: math trial, source/assembly, inline symbol attribution,
+  comparison.json, verdict.json, test executables, trial logs; rejected/ holds
+  removed generic math sources. Build-script paths predate archival.
+outputs/cpu-pages/: page trial, manifest of 113 functions, comparison.json,
+  verdict.json, test/trace artifacts; rejected/ holds removed runtime sources
+  and the coherency patch. Generated game code remains private.
+
+Existing normal test launcher remains outputs/cpu-bounded/Jogar/Bleach Launcher.exe.
+No new user-facing executable is delivered from this rejected work.
+Final account query: 46% weekly remaining, purchased credit balance 0.
