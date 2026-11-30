@@ -1,0 +1,77 @@
+; BLEACH: Soul Resurreccion - controls
+; Edit with "Bleach Controls.exe" (or by hand). bin\xinput1_4.dll reads this
+; file and picks up changes while the game is running.
+
+[General]
+KeyboardEnabled=1
+KeyboardWithController=1
+ControllerEnabled=1
+Vibration=1
+VibrationStrength=100
+; percent
+LeftStickDeadzone=24
+RightStickDeadzone=24
+TriggerThreshold=12
+WalkSpeed=50
+SwapSticks=0
+InvertLeftY=0
+InvertRightY=0
+DpadMovesLeftStick=0
+LeftStickPressesDpad=0
+; read DualShock 4 / DualSense directly (USB or Bluetooth)
+PlayStationControllers=1
+TouchpadIsSelect=1
+; milliseconds a rumble lasts at least; boost = small motor also drives the big one
+RumbleMinLength=200
+RumbleBoost=1
+; Debug=1 writes bin\xinput_debug.log (connections and rumble requests)
+
+[Keyboard]
+; up to two keys per PS3 input, comma separated. None = unbound.
+Cross=Z
+Circle=X
+Square=A
+Triangle=S
+L1=Q
+R1=W
+L2=1
+R2=2
+L3=C
+R3=V
+Start=Enter
+Select=Tab, Backspace
+DpadUp=Up
+DpadDown=Down
+DpadLeft=Left
+DpadRight=Right
+LStickUp=Up
+LStickDown=Down
+LStickLeft=Left
+LStickRight=Right
+RStickUp=I
+RStickDown=K
+RStickLeft=J
+RStickRight=L
+Walk=LShift
+
+[Controller]
+; PS3 button = the button on your controller that presses it.
+; Xbox names; on a PlayStation pad A=Cross B=Circle X=Square Y=Triangle LB/RB=L1/R1
+; LT/RT=L2/R2 LS/RS=L3/R3 Back=Share/Create Start=Options, plus PS and Touchpad.
+; A B X Y LB RB LT RT LS RS Back Start DpadUp DpadDown DpadLeft DpadRight PS Touchpad None
+Cross=A
+Circle=B
+Square=X
+Triangle=Y
+L1=LB
+R1=RB
+L2=LT
+R2=RT
+L3=LS
+R3=RS
+Start=Start
+Select=Back
+DpadUp=DpadUp
+DpadDown=DpadDown
+DpadLeft=DpadLeft
+DpadRight=DpadRight

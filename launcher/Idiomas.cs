@@ -46,6 +46,11 @@ static class L
         { "auto", new[] { "Auto", "Auto", "Auto", "Auto" } },
         { "jogo", new[] { "GAME", "JOGO", "JEU", "JUEGO" } },
         { "escolher_jogo", new[] { "Choose game…", "Escolher jogo…", "Choisir le jeu…", "Elegir juego…" } },
+        { "controles", new[] { "Controls", "Controles", "Commandes", "Controles" } },
+        { "sem_controles", new[] { "The controls tool is not installed yet. Install this version of the game again to build it.",
+                                   "A ferramenta de controles ainda não está instalada. Instale esta versão do jogo de novo para compilá-la.",
+                                   "L'outil de commandes n'est pas encore installé. Réinstallez cette version du jeu pour le compiler.",
+                                   "La herramienta de controles aún no está instalada. Vuelve a instalar esta versión del juego para compilarla." } },
         { "jogar", new[] { "PLAY", "JOGAR", "JOUER", "JUGAR" } },
         { "texto_jogo", new[] { "GAME TEXT", "TEXTO DO JOGO", "TEXTE DU JEU", "TEXTO DEL JUEGO" } },
         { "pedir_dump", new[] {

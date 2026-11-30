@@ -56,7 +56,7 @@ class JanelaLauncher : Form
     Image fundo;
     Grupo resolucao, fps, tela, vsync, idioma, texto, proporcao;
     Label rotuloJogo, rResolucao, rFps, rTela, rVsync, rJogo, rTexto, rProporcao;
-    Opcao trocar;
+    Opcao trocar, controles;
     Func<string> estado = () => "";   // the game line, rebuilt when the language changes
     BotaoJogar jogar;
     string raizJogo;   // the chosen dump: an .iso or a folder root
@@ -163,6 +163,12 @@ class JanelaLauncher : Form
         jogar.Click += delegate { Jogar(); };
         Controls.Add(jogar);
 
+        // Keyboard and controller mapping (bin\Bleach Controls.exe), left of the language buttons.
+        controles = new Opcao("", "controles") { Location = new Point(1104 - 88 - 10 - 4 * 46 - 12 - 150, 10), Size = new Size(150, 30) };
+        controles.Font = new Font("Segoe UI Semibold", 9f);
+        controles.Click += delegate { AbrirControles(); };
+        Controls.Add(controles);
+
         var fechar = new Opcao("✕", "x") { Location = new Point(1104 - 46, 10), Size = new Size(36, 30) };
         fechar.Font = new Font("Segoe UI", 10f);
         fechar.Click += delegate { SalvarCfg(); Close(); };
@@ -178,13 +184,25 @@ class JanelaLauncher : Form
         AplicarIdioma();
     }
 
+    void AbrirControles()
+    {
+        string exe = Instalacao.Controles;
+        if (!File.Exists(exe))
+        {
+            MessageBox.Show(this, L.T("sem_controles"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        try { Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = true }); }
+        catch (Exception e) { MessageBox.Show(this, e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+    }
+
     void AplicarIdioma()
     {
         rResolucao.Text = L.T("resolucao"); rFps.Text = L.T("fps"); rTela.Text = L.T("modo_tela"); rJogo.Text = L.T("jogo"); rTexto.Text = L.T("texto_jogo");
         tela.Opcoes[0].Text = L.T("sem_borda"); tela.Opcoes[1].Text = L.T("janela");
         rVsync.Text = L.T("vsync"); vsync.Opcoes[0].Text = L.T("sim"); vsync.Opcoes[1].Text = L.T("nao");
         rProporcao.Text = L.T("proporcao"); proporcao.Opcoes[0].Text = L.T("auto");
-        trocar.Text = L.T("escolher_jogo"); jogar.Text = L.T("jogar");
+        trocar.Text = L.T("escolher_jogo"); jogar.Text = L.T("jogar"); controles.Text = L.T("controles");
         rotuloJogo.Text = estado();
         foreach (Control c in Controls) c.Invalidate();
     }

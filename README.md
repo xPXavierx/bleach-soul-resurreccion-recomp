@@ -74,6 +74,10 @@ automatically while the game runs.
 - **Shaders:** the first time each scene appears, the game prepares its shaders and may pause briefly; after
   that they are kept on disk.
 - **Esc does not quit the game.** To quit, use the game's menu, the window's close button or Alt+F4.
+- **Keyboard and controllers:** click **Controls** in the launcher (or the *Bleach Controls* Start menu shortcut)
+  to rebind the keyboard and the controller, adjust stick deadzones and rumble, and test the input live.
+  Xbox-style (XInput) pads work, and **DualShock 4 and DualSense** are read directly over USB or Bluetooth,
+  with no DS4Windows or Steam Input needed. Changes apply even while the game is running. See [controls/](controls/README.md).
 - **Shortcuts without the launcher:** see the *Launch options* folder in the install folder (`--play`, `--fps`,
   `--display`, `--vsync on|off`, `--resolution`, `--aspect`, `--text`).
 
@@ -93,6 +97,7 @@ automatically while the game runs.
 | `bleach-recomp/edicoes-recompilado.json` | The hand fixes to the generated code, stored as hashes of the original lines + the new lines (the game's code is not in it). |
 | `launcher/` | Launcher and setup (C#, .NET Framework 4.8). `montar-instalador-ci.py` builds the complete installer with the tools prepared by `prepare-build.ps1`. |
 | `traducao/` | Game text translations: only the translated strings and a hash of each original string. |
+| `controls/` | Keyboard/controller tool: `bin\xinput1_4.dll` (the input layer the game loads) and `bin\Bleach Controls.exe` (its editor), built by `construir.py` with the game's LLVM-MinGW. |
 
 **Build the installer:** you can generate the complete **`Bleach Soul Resurrección - Setup.exe`** from this
 public repository by following the [manual build instructions](docs/installer-verification.md#rebuild-locally-powershell-7-windows).
@@ -186,6 +191,10 @@ enquanto o jogo roda.
 - **Shaders:** na primeira vez que cada cena aparece, o jogo prepara os shaders dela e pode dar uma pausa curta;
   depois eles ficam guardados no disco.
 - **Esc não fecha o jogo.** Para sair, use o menu do jogo, o botão de fechar da janela ou Alt+F4.
+- **Teclado e controles:** clique em **Controles** no launcher (ou no atalho *Bleach Controls* do Menu Iniciar)
+  para remapear o teclado e o controle, ajustar a zona morta dos analógicos e a vibração, e testar tudo ao vivo.
+  Controles estilo Xbox (XInput) funcionam, e **DualShock 4 e DualSense** são lidos direto por USB ou Bluetooth,
+  sem DS4Windows nem Steam Input. As mudanças valem até com o jogo aberto. Veja [controls/](controls/README.md).
 - **Atalhos sem launcher:** veja a pasta *Opções de execução* na pasta de instalação (`--jogar`, `--fps`,
   `--tela`, `--vsync on|off`, `--resolucao`, `--proporcao`, `--texto`).
 
@@ -205,6 +214,7 @@ enquanto o jogo roda.
 | `bleach-recomp/edicoes-recompilado.json` | As correções feitas à mão no código gerado, gravadas como *hash* das linhas originais + linhas novas (o código do jogo não está nele). |
 | `launcher/` | Launcher e setup (C#, .NET Framework 4.8). `montar-instalador-ci.py` gera o instalador completo com as ferramentas preparadas por `prepare-build.ps1`. |
 | `traducao/` | Traduções do texto do jogo: só os textos traduzidos e o *hash* do texto original. |
+| `controls/` | Ferramenta de teclado/controle: `bin\xinput1_4.dll` (a camada de entrada que o jogo carrega) e `bin\Bleach Controls.exe` (o editor dela), compilados pelo `construir.py` com o LLVM-MinGW do jogo. |
 
 **Compilar o instalador:** você pode gerar o **`Bleach Soul Resurrección - Setup.exe`** completo a partir deste
 repositório público seguindo o [passo a passo de compilação manual](docs/installer-verification.md#rebuild-locally-powershell-7-windows).

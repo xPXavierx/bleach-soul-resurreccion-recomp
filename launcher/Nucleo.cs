@@ -28,6 +28,8 @@ static class Instalacao
     public static string Elf { get { return Path.Combine(Dados, "EBOOT.elf"); } }
     public static string Logs { get { return Path.Combine(Dados, "logs"); } }
     public static string Jogo { get { return Path.Combine(Pasta, "bin", "BleachRecomp.exe"); } }
+    // Keyboard/controller tool (controls\), built with the game by construir.py.
+    public static string Controles { get { return Path.Combine(Pasta, "bin", "Bleach Controls.exe"); } }
     public static string Launcher { get { return Path.Combine(Pasta, "Bleach Launcher.exe"); } }
     public static string Icone { get { return Path.Combine(Pasta, "Bleach Launcher.exe"); } }
 }

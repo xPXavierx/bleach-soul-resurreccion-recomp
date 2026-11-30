@@ -187,6 +187,19 @@ def main():
     rodar(cc / 'llvm-strip.exe', '--strip-debug', '-o', saida / 'BleachRecomp.exe', build / 'BleachRecomp.exe')
     for dll in ('libc++.dll', 'libunwind.dll'):
         shutil.copy2(cc.parent / 'x86_64-w64-mingw32' / 'bin' / dll, saida / dll)
+    # The controls tool (controls\): bin\xinput1_4.dll, the input layer the game loads (keyboard and
+    # controller mapping, DualShock 4 / DualSense), and bin\Bleach Controls.exe to configure it. Built
+    # with the same toolchain; a failure here only costs the tool, never the game.
+    controles = kit / 'controls' / 'build.py'
+    if controles.exists():
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location('bleach_controls_build', controles)
+            modulo = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(modulo)
+            modulo.build(cc, saida)
+        except Exception as e:
+            print('Aviso: a ferramenta de controles não foi compilada (%s).' % e, flush=True)
     print('@@pronto', flush=True)
 
 

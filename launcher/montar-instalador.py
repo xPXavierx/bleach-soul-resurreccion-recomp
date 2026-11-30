@@ -34,6 +34,10 @@ HOST = ['CMakeLists.txt', 'main.cpp', 'stubs.cpp', 'sail_bridge.cpp', 'generate_
         'font-manifest.json', 'construir.py', 'gerar_edicoes.py', 'edicoes-recompilado.json']
 # Never packed from the SDK: work folders, caches, a third-party PDF.
 FORA_SDK = {'.git', 'scratch', '__pycache__', 'build', 'out'}
+# Same list as montar-instalador-ci.py: the controls tool, built on the player's PC by construir.py.
+CONTROLES = ['build.py', 'controls.ini.example', 'LICENSE', 'README.md',
+             'src/common.h', 'src/ps_hid.h', 'src/xinput_proxy.c', 'src/config.c', 'src/xinput1_4.def',
+             'res/app.rc', 'res/app.manifest', 'res/app.ico']
 
 
 def copiar(origem, destino):
@@ -84,6 +88,9 @@ def kit(destino):
         copiar(host / nome, destino / 'bleach-recomp' / nome)
     for h in host.glob('native_*.h'):
         copiar(h, destino / 'bleach-recomp' / h.name)
+    controles = Path(__file__).resolve().parents[1] / 'controls'
+    for nome in CONTROLES:
+        copiar(controles / nome, destino / 'controls' / nome)
 
 
 def montar():
@@ -110,6 +117,7 @@ def montar():
     lic = stage / 'licencas'
     copiar(ffmpeg / 'LICENSE', lic / 'ffmpeg-LICENSE.txt')
     copiar(work / 'ps3recomp' / 'LICENSE', lic / 'ps3recomp-LICENSE.txt')
+    copiar(Path(__file__).resolve().parents[1] / 'controls' / 'LICENSE', lic / 'controls-LICENSE.txt')
     (lic / 'LEIA-ME.txt').write_text(
         'bin\\ffmpeg.exe: FFmpeg (https://ffmpeg.org), build "essentials" de gyan.dev, GPL v3 (ffmpeg-LICENSE.txt).\r\n'
         'Código-fonte: https://ffmpeg.org/download.html\r\n\r\n'

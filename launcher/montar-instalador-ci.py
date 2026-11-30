@@ -15,6 +15,10 @@ HOST = ['CMakeLists.txt', 'main.cpp', 'stubs.cpp', 'sail_bridge.cpp', 'generate_
         'generate_native_kernels.py', 'patch_game_timing.py', 'generate_fonts.py', 'spu-manifest.json',
         'font-manifest.json', 'construir.py', 'gerar_edicoes.py', 'edicoes-recompilado.json']
 FORA_SDK = {'.git', 'scratch', '__pycache__', 'build', 'out'}
+# controls\ (keyboard/controller tool): built on the player's PC by construir.py next to the game.
+CONTROLES = ['build.py', 'controls.ini.example', 'LICENSE', 'README.md',
+             'src/common.h', 'src/ps_hid.h', 'src/xinput_proxy.c', 'src/config.c', 'src/xinput1_4.def',
+             'res/app.rc', 'res/app.manifest', 'res/app.ico']
 # SHA-256 of the third-party files inside the published v1.1 setup: the CI build must ship the same ones.
 ESPERADO = {
     'rpcs3.exe': '4a878bd38d19931d8e6c046be1552bc9e818503fc8ad57deb7229a83a4718105',
@@ -66,6 +70,8 @@ def kit(destino):
         copiar(host / nome, destino / 'bleach-recomp' / nome)
     for h in host.glob('native_*.h'):
         copiar(h, destino / 'bleach-recomp' / h.name)
+    for nome in CONTROLES:
+        copiar(raiz / 'controls' / nome, destino / 'controls' / nome)
 
 
 def montar(rpcs3, ffmpeg, saida, obra):
@@ -90,13 +96,16 @@ def montar(rpcs3, ffmpeg, saida, obra):
     lic = stage / 'licencas'
     copiar(ffmpeg / 'LICENSE', lic / 'ffmpeg-LICENSE.txt')
     copiar(raiz / 'ps3recomp' / 'LICENSE', lic / 'ps3recomp-LICENSE.txt')
+    copiar(raiz / 'controls' / 'LICENSE', lic / 'controls-LICENSE.txt')
     (lic / 'LEIA-ME.txt').write_text(
         'bin\\ffmpeg.exe: FFmpeg (https://ffmpeg.org), "essentials" build from gyan.dev, GPL v3 (ffmpeg-LICENSE.txt).\r\n'
         'Source code: https://ffmpeg.org/download.html\r\n\r\n'
         'rpcs3\\: RPCS3 v0.0.39-18794-b30a44c1 (https://rpcs3.net), GPL v2. Source code: https://github.com/RPCS3/rpcs3/tree/b30a44c1367635af0675f61504e1ca45263655c6\r\n'
         'Used only to decrypt the EBOOT from your own dump and to read the official PS3 firmware.\r\n\r\n'
         'fonte\\ps3recomp\\: ps3recomp (https://github.com/sp00nznet/ps3recomp), MIT (ps3recomp-LICENSE.txt), with this\r\n'
-        'project\'s changes. fonte\\bleach-recomp\\: this project\'s recomp code.\r\n\r\n'
+        'project\'s changes. fonte\\bleach-recomp\\: this project\'s recomp code.\r\n'
+        'fonte\\controls\\: the keyboard/controller tool (bin\\xinput1_4.dll, bin\\Bleach Controls.exe), MIT\r\n'
+        '(controls-LICENSE.txt), built on your PC with the game.\r\n\r\n'
         'Downloaded by the installer from the official sites (not included in the installer): Python (PSF License), Capstone (BSD),\r\n'
         'CMake (BSD), Ninja (Apache 2.0), LLVM-MinGW (Apache 2.0 with LLVM exception, mingw-w64: ZPL/its own licenses).\r\n'
         'The PS3 firmware is downloaded from Sony\'s official server or chosen by you.\r\n', encoding='utf-8', newline='')

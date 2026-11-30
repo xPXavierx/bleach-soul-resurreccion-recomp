@@ -261,6 +261,9 @@ static class Operacoes
             Atalhos.Criar(Path.Combine(Locais.MenuIniciar(todos), Instalacao.NomeAtalho + ".lnk"), launcher, "", launcher, Instalacao.Titulo);
             Atalhos.Criar(Path.Combine(Locais.MenuIniciar(todos), L.T("desinstalar") + ".lnk"), Path.Combine(destino, "Desinstalar.exe"), "/desinstalar",
                           launcher, L.T("desinstalar") + " " + Instalacao.Titulo);
+            string ctl = Path.Combine(destino, "bin", "Bleach Controls.exe");
+            if (File.Exists(ctl))
+                Atalhos.Criar(Path.Combine(Locais.MenuIniciar(todos), "Bleach Controls.lnk"), ctl, "", ctl, L.T("controles") + " - " + Instalacao.Titulo);
         }
         long bytes = 0;
         foreach (var f in Directory.GetFiles(destino, "*", SearchOption.AllDirectories)) try { bytes += new FileInfo(f).Length; } catch { }

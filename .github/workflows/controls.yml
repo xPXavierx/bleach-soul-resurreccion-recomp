@@ -1,0 +1,44 @@
+name: Controls
+
+# Builds controls\ (bin\xinput1_4.dll + bin\Bleach Controls.exe) with the same LLVM-MinGW release
+# the installer downloads, so a change that would break the player's build fails here first.
+on:
+  push:
+    paths: ['controls/**', 'bleach-recomp/construir.py', '.github/workflows/controls.yml']
+  pull_request:
+    paths: ['controls/**', 'bleach-recomp/construir.py', '.github/workflows/controls.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download and verify LLVM-MinGW 20261020 (same release as launcher/Compilacao.cs)
+        run: |
+          curl -sSfL -o llvm-mingw.tar.xz \
+            https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64.tar.xz
+          echo "55064b60b991a1e1e8090b8c2f84e82b22cfe5903d12c159d65064cf5e8ae335  llvm-mingw.tar.xz" | sha256sum -c -
+          tar -xf llvm-mingw.tar.xz
+      - name: Build
+        run: python3 controls/build.py --toolchain llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64/bin --saida out/bin
+      - name: Check the input layer's exports
+        run: |
+          llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64/bin/llvm-objdump -p out/bin/xinput1_4.dll > exports.txt
+          for f in XInputGetState XInputSetState XInputGetCapabilities XInputEnable \
+                   XInputGetBatteryInformation XInputGetKeystroke XInputGetAudioDeviceIds; do
+            grep -q "$f" exports.txt || { echo "missing export $f"; exit 1; }
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: controls-win-x64
+          path: |
+            out/bin/xinput1_4.dll
+            out/bin/Bleach Controls.exe
+            controls/controls.ini.example
+          if-no-files-found: error
