@@ -1,0 +1,164 @@
+Issue #16: dialogue and enemy-density CPU investigation -- 2026-12-05
+
+Result and status
+-----------------
+No production optimization was added or enabled by this investigation. Issue
+#16 remains unresolved. The normal executable still includes commit 121fb31
+(bounded simulation recovery), bounded geometry and original-index rendering.
+No public comment, issue closure, push or release update was performed.
+
+The observed cost does not justify rewriting the firmware font rasterizer.
+Outermost font imports take approximately 0.02--0.03 ms per frame during the
+dialogue windows; vector-font draw preparation adds approximately 0.26--0.41 ms
+in the selected intervals below. These are distinct producer/consumer costs,
+not a complete accounting of dialogue UI: portrait, compositing, clears,
+command generation/dispatch and GPU work are not all included in that number.
+The font import timing excludes nested font imports to avoid double counting.
+GenerateCharGlyph was called 1,952 times across the 50--114 s window, far fewer
+than the recurring vector-font draws; it is not being called once for every
+rendered letter on every frame. Most recurring imports are cheap glyph queries.
+
+FPS also deteriorated after the dialogue disappeared. A late six-second combat
+window averaged 11.903 ms/frame (84.013 FPS), with no vector-font draws. The
+renderer draw-preparation subtotal remained approximately 3.49 ms/frame while
+whole-process CPU work reached 77.13 ms/frame across all threads. This supports
+prioritizing work outside letter rendering. It does NOT prove that the extra
+late-window work belongs exclusively to geometry, AI, or animation: the short
+pipeline trace was taken earlier, and camera/enemy state changed during play.
+
+Method and limitations
+----------------------
+Two private diagnostic launches, 116 seconds each, latest local production
+code plus counters only. Episode 10, 3840x2160, requested 120 Hz simulation and
+rendering, V-Sync off, ten geometry lanes, copied saves and isolated hdd0.
+Scripted movement at 70--79 seconds and attacks afterwards reached the first
+enemy group. Screenshots confirm dialogue and combat; this is not a claim to
+have exercised the episode's maximum density or every objective pop-up.
+
+The first launch was insufficient: its draw classifier tested a non-null lease
+pointer rather than its token, and the known shutdown access violation
+interrupted an exit-time dump. Its partial draw table is NOT authoritative.
+The second checks the token and saves both counters at 109 seconds, before
+shutdown. It also encountered the shutdown fault later; preserved files have
+complete records. That unrelated teardown problem was not fixed here.
+The current normal path supplies no native-handoff tokens, so all non-font
+draws are grouped together. A zero in the diagnostic geometry-token column
+does NOT mean the scene has no geometry.
+
+Counters do not alter input, simulation, geometry, shaders or draw calls.
+They do add timing and aggregation overhead. These measurements attribute
+current work; they are NOT before/after optimization results. Screenshots,
+the 84--86 s sampler, the 91--92.5 s trace and the 109 s output dump were
+excluded from the selected present-time intervals below. Regular diagnostic
+overhead remains. No improvement is claimed relative to earlier binaries.
+
+The issue reporter uses v1.2, V-Sync on and different hardware. These local
+results cannot establish his exact drop magnitude or rule out presentation
+amplification. V-Sync-on 60/120 behavior was not separately re-benchmarked.
+
+Selected intervals (seconds from first successful Present)
+---------------------------------------------------------
+Window   Frames  Frame ms    FPS     CPU ms*  Font draws/ms  Other draws/ms
+57--63     636     9.411   106.256     72.106    173 / .301    1097 / 3.543
+67--70     297    10.071    99.297     75.810    139 / .255    1098 / 3.847
+76--81     545     9.147   109.327     64.822    157 / .283    1049 / 3.243
+87--90     306     9.786   102.191     71.895    222 / .405     995 / 3.424
+94--98     425     9.400   106.380     67.353      0 / .000    1139 / 3.461
+102--108   503    11.903    84.013     77.131      0 / .000    1092 / 3.494
+
+* CPU ms is the sum of process kernel+user time across threads per presented
+frame. It is not frame latency. Rows have different scenes/camera states;
+subtracting dialogue-on/off rows does NOT isolate the dialogue's causal cost.
+
+Critical-path budget: separate 91--92.5 s trace
+----------------------------------------------
+168 complete frame-slot intervals, zero dropped trace events:
+  Before first geometry job:             1.339 ms/frame
+  First-to-last geometry completion:     4.423 ms/frame
+  After geometry through slot release:   3.110 ms/frame
+  Total:                                8.872 ms/frame
+  Geometry jobs:                         752.81/frame
+  Sum of geometry job wall durations:   40.378 ms/frame (parallel)
+
+The three elapsed regions are disjoint. They are not exclusive function CPU
+costs. FIFO processing can overlap geometry. Do not add the 3.49 ms draw
+subtotal above to this table, or add 40.378 ms to the frame latency. This
+instrumented snapshot does not explain the exact 102--108 s slowdown.
+
+Geometry-cache phase durations, from the same trace, summed over workers:
+  Lookup/input validation:                4.109 ms/frame
+  Restore cached outputs into local LS:   1.814 ms/frame
+  Publish new cached outputs:             1.259 ms/frame
+These totals include boundary jobs and instrumentation and are not independent
+frame stalls. Their sum, 7.182 worker-wall ms, is NOT a 7.182 ms FPS opportunity.
+The cache hit rate in the trace was about 61%; only eliminating cache misses
+would not eliminate the restoration and downstream preparation on hits.
+
+Structural evidence and priorities
+----------------------------------
+1. Highest measured budget: geometry producer/consumer representation.
+   Existing code copies DMA inputs into job-local LS (spurs_job.c), validates
+   complete resident-cache inputs, then restores cached posed outputs into LS
+   (native_geometry_resident_runtime.h). Projection/visibility still executes
+   for each consumer (native_geometry_triangle_runtime.h); later stages pack
+   and publish output for the renderer. A cache hit does not bypass this chain.
+   The current sampler identifies projection/triangle work as the largest
+   named geometry kernel (538 samples), followed by skinning (244). CRT caller
+   symbolization confirms actual copies in resident restore/publish, job input
+   loading and renderer vertex upload; they are not inferred from a nearby
+   generic CRT symbol name.
+
+   Selected next implementation scope: a complete, explicitly supported native
+   geometry family, carrying an owned typed result between pose, projection,
+   packing and render consumption. Keep immutable inputs/results leased until
+   consumption and eliminate intermediate reconstruction/copy-back only when
+   every downstream reader is covered. Preserve visibility, index ordering,
+   bounds, exceptional arithmetic and output/publication order, with the old
+   path for unsupported jobs. Reuse the existing captured-context exact-output
+   oracle before one clean integrated A/B run.
+
+   This is a candidate, not an implemented fix or guaranteed speedup. Its full
+   eligibility and recoverable critical-path portion are still unmeasured.
+   The elapsed geometry region (4.423 ms here) is a ceiling, not a forecast.
+   Avoid the previously rejected GPU batch: it kept CPU preparation and emitted
+   more draws. A successful replacement must remove the old work end-to-end.
+
+2. Shared renderer cost: command decoding and state dispatch in batches.
+   rsx_dispatch_packet currently calls the generic scalar rsx_dispatch_method
+   once per word. cellGcmSys validates/maps each packet and the scalar fallback
+   maps each argument. Dialogue adds ~139--222 font draws in these windows;
+   scene/effect geometry adds about 995--1139 other draws. Both feed the same
+   ordered CPU consumer. Current samples again hit FIFO validation and scalar
+   dispatch; this is not evidence of repeated shader compilation.
+   Preserve transport, CALL/JUMP/RET, labels and dependency ordering. Process
+   validated state spans as units rather than adding another queue/thread.
+   Earlier measured combined decode/dispatch budget was .964 ms/frame; it was
+   not separately re-timed here and must not be presented as a current saving.
+   Narrow constant-upload-only edits do not have demonstrated large coverage.
+
+3. Lower priority: glyph import micro-optimizations and isolated PSO tweaks.
+   The measured font import budget is too small for the requested improvement.
+   The renderer already caches PSOs. No rasterizer replacement, larger pose
+   cache, speculative task skipping, scheduler-rate reduction, or approximate
+   geometry arithmetic was enabled.
+
+Acceptance discipline
+---------------------
+Use a clean candidate with a within-process old/new switch, preserving #17 and
+all accepted optimizations. Judge total frame time, p99 and process CPU work,
+with similar geometry/draw counts; no instrumented-to-clean FPS comparisons.
+Aim for at least .5 ms repeatable frame reduction for this structural work,
+plus lower CPU work, exact captured outputs and unchanged gameplay speed.
+This is a go/no-go threshold, not a promised gain. One worker-ms saved cannot
+be treated as one elapsed frame-ms saved. Reject or retain as experimental if
+it does not meet the evidence threshold; do not publish a claimed improvement.
+
+Private evidence (relative to Codex task workspace, not redistributed assets)
+--------------------------------------------------------------------------
+outputs/issue16-cpu/probe2/{settings.json,presents.csv,draws.csv,fonts.csv,
+                         timeline.txt,samples.txt,run.stderr.log,frames/}
+outputs/issue16-cpu/{clean-windows.json,pipeline-summary.json,
+                    sample-summary.json,crt-callers.json,dispatch-samples.json}
+outputs/issue16-cpu/{build_probe.py,run_probe2.py,analyze_probe2.py,symbolize.py}
+The generated private instrumented executable is not for normal play.
+Normal launcher remains outputs/issue17-clock/Jogar/Bleach Launcher.exe.
