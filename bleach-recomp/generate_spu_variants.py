@@ -116,6 +116,15 @@ def install_geometry_triangles(source):
 
 
 
+def install_geometry_pack(source):
+    target='job_de1065fcb7151ac3_spu_func_00004190'
+    pattern=re.compile(r'^([ \t]*)(ctx->gpr\[0\] = spu_link\(0x5E8\); \{[^\n]+'+target+r'\(ctx\);[^\n]+\})$',re.M)
+    source,count=pattern.subn(lambda m:m[1]+f'if (!bleach_geometry_pack_try(ctx,{target})) {{ '+m[2]+' }',source)
+    if not count:raise ValueError('Missing complete geometry-pack call site')
+    header=Path(__file__).with_name('native_geometry_pack_runtime.h').resolve().as_posix()
+    return '#include "'+header+'"\n'+source
+
+
 def install_geometry_resident(source,raw):
     # Retain the entire decode -> pose value, independently of view/culling.
     # Helpers preserve the original inter-stage ABI; only pure data is retained.
@@ -219,6 +228,7 @@ def generate(source: Path, output: Path, sdk_tools: Path, register_writeback=Fal
             promoted,decode_sites=install_geometry_decode(promoted)
             promoted,pose_sites=install_geometry_pose(promoted)
             promoted,triangle_sites=install_geometry_triangles(promoted)
+            promoted=install_geometry_pack(promoted)
             promoted=install_geometry_resident(promoted,raw)
             # Resolve the generated source's private header before moving it.
             promoted = promoted.replace('#include "spu_recomp.h"',

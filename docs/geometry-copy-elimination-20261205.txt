@@ -1,0 +1,116 @@
+Geometry representation / copy-elimination candidate -- 2026-12-05
+
+Decision
+--------
+No substantial frame-time improvement was established. Do NOT enable this
+candidate by default or describe issue #16 as fixed. The normal executable,
+launcher, installed configuration, GitHub and release assets were not changed.
+The complete owned pose -> projection -> packing -> renderer path proposed in
+issue16-cpu-evidence-20261205.txt was NOT implemented in this iteration.
+
+Implemented, experimental scope
+------------------------------
+native_geometry_pack.h provides a reusable typed final-stream writer. It
+writes each interleaved vertex in one traversal, avoiding the generic
+attribute-by-attribute read/modify/write reconstruction of output quadwords.
+Supported streams are float3 positions and the observed float3 + packed
+11/11/10 normal layout. It retains the original FMA and float-to-integer
+semantics, padded write footprint, destination and publication ordering.
+
+The title adapter accepts only validated layouts, source directory bindings,
+capacity and non-overlapping source/destination ranges. Other jobs run the
+original routine before any output is changed. Generation covers all duplicate
+top-level calls returning to 0x5E8. Non-FMA variants retain the original path.
+BLEACH_NATIVE_PACK=1 opts in; omitted/0 leaves it OFF.
+BLEACH_NATIVE_PACK_VERIFY=N compares every Nth accepted call against the
+original routine, including live ABI, all non-stack LS bytes and FP mode.
+These are developer switches, not new launcher defaults.
+
+This eliminates intermediate reconstruction inside packing. It does NOT
+remove the resident pose cache's restore/publish copies, input DMA, or the
+final LS -> guest -> GPU copies. Do not claim an end-to-end zero-copy pipeline.
+
+Why the broader removal was not applied
+--------------------------------------
+The resident cache retains positions, directions, converted palettes and
+temporary skinning frames. They have downstream LS consumers. In addition,
+spurs_job.c's default job initialization clears only the binary/BSS gap;
+scratch/output regions can retain previous job contents, and completed LS
+can be retained for snapshot readers. Merely skipping restoration would
+change state observable outside the replaced stage. Existing pose padding
+contracts explicitly include adjacent-storage aliases. This is not proof
+that every leftover byte matters, but it prevents declaring all of it dead.
+No comprehensive write/read ownership protocol was implemented or proven.
+
+An earlier private projection-stream prototype passed 12,000 generated
+cases and 32 captured stages but improved that isolated routine only from
+4.577 to 4.313 microseconds (~6%). It was removed before any game benchmark.
+Those isolated timings are NOT frame-time gains.
+
+Validation and run budget
+-------------------------
+One 70-second diagnostic launch captured the missing packing contract;
+96 records cover decode, pose and packing, 32 records per stage. All 32
+packing records (6 builtin float3, 26 custom position/normal) match the fused
+writer byte for byte outside dead below-SP saves. The test also checks the
+returned destination and rejection of unsupported format, truncation and
+source/destination overlap. Capture assets remain private.
+
+One subsequent 128-second A/B launch, exit code 0: Episode 10, 3840x2160,
+V-Sync off, requested 120 Hz, ten geometry lanes, copied saves. The same
+process alternates original/fused packing every 240 presentations. Both
+modes retain bounded geometry, original indices and issue #17's production
+main object. Forty live exact-reference checks passed with zero mismatches
+before 60 seconds; none runs during the measurement window. No ftrace,
+sampler or screenshot capture ran inside that window.
+
+The predefined window is 65--106 seconds from first Present. Discard twelve
+presentations at each block edge and require complete adjacent A/B pairs.
+Nine pairs contain 1,944 presentations per mode. All values below are from
+this one run; comparisons to unrelated historical FPS are not used.
+
+                                  Original       Fused
+Mean presentation interval        8.9314 ms      8.8128 ms
+Equivalent mean throughput        111.96 FPS     113.47 FPS
+Process CPU work / presentation   69.7016 ms     67.1296 ms
+p99 presentation interval         11.0672 ms     10.7552 ms
+Draws / presentation              1223.10        1193.30
+
+The raw .1186 ms difference is below the .5 ms acceptance target and is
+confounded by different draw counts, including a dialogue transition. As a
+secondary sanity check, retaining pairs whose draw counts differ by <1%
+(blocks 24,26,34,36) leaves only .03965 ms average frame reduction and 1.0851
+ms less aggregate CPU work. One of these pairs regresses by .31745 ms. Four
+pairs with similar draw counts are not identical scene replay and do not
+establish a reliable small gain. The raw CPU difference must not be reported
+as an attributable 2.57 ms frame-time saving: it sums all process threads.
+
+After the measurement window, scripted movement and attacks exercised the
+episode start. Two reviewed screenshots show Shunsui, environment, dialogue,
+attack effect and shadow. They do not establish absence of temporal artifacts
+or exercise the episode's maximum density. No timing, simulation, culling,
+shader, quality or draw-order code was changed. The existing fixed-speed
+issue #17 implementation was linked unchanged.
+
+Disposition
+-----------
+Keep the optional typed writer and exact-output test as an experimental
+building block; no more tuning or benchmarks of this variant are justified
+by this result. A future copy-removal change must prove the lifetime of the
+actual source and destination ranges and replace every reader before skipping
+their writes. Do not infer its recoverable frame latency from the sum of
+parallel-worker restore/publish durations.
+
+Private evidence relative to the Codex task workspace
+-----------------------------------------------------
+outputs/cpu-owned-geometry/capture/packing-contract.bin
+outputs/cpu-owned-geometry/{pack-equivalence.txt,comparison.json}
+outputs/cpu-owned-geometry/trial/{presents.csv,settings.json,result.json,
+                                run.stderr.log,verificacao.json,frames/}
+outputs/cpu-owned-geometry/{build_trial.py,run_trial.py,analyze_trial.py}
+outputs/cpu-owned-geometry/streams-prototype/ (rejected isolated prototype)
+
+Unchanged normal executable:
+outputs/issue17-clock/BleachRecomp.exe
+SHA256 d5103130438d206f47df94ed945bbce58bd17b604f9b57be67c1dc7dfab2a8ae
+The alternating private BleachRecomp-trial.exe is NOT for normal play.
