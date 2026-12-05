@@ -1,0 +1,90 @@
+Tyrbringr issue triage and CPU-work continuation — 2026-12-05
+
+GitHub state checked through the authenticated, read-only API today:
+- Public main: 6d79cb0dc70ecccd348423c53664e6dd0abbca4d; latest release v1.2.
+- Local branch before this triage: 2a272e4, containing the accepted geometry
+  and original-index improvements plus the report of rejected CPU candidates.
+- Tyrbringr reports v1.2, not the later local executable. Do not imply that
+  those local changes have already fixed his reports or reached his machine.
+- No issue comment, closure, remote commit or release change was performed.
+
+Priority / impact / evidence
+
+1. #17 — high urgency, gameplay correctness.
+https://github.com/xPXavierx/bleach-soul-resurreccion-recomp/issues/17
+Temporary apparent 2x attack/combo speed at 120 FPS. Reported settings: 4K,
+V-Sync on, borderless, 16:9, English. Reported hardware: 9800X3D + RTX 5080.
+
+The existing native_engine_schedule.h retains all simulation debt. begin()
+delivers one update and advances one deadline per scene attempt; runnable()
+allows an overdue simulation step independently of render readiness/deadline.
+The outer runtime resets only gaps over four seconds. A shorter overload can
+therefore leave many ticks to execute as fast as the CPU permits on recovery.
+
+Deterministic experiment uses the actual, unchanged scheduler header:
+outputs/issue-triage-20261205/clock-repro.cpp (task workspace, private output).
+120 Hz simulation/render schedule; ready render slot; synthetic work cost
+4 ms normally, 14 ms during one second of overload, then 4 ms again.
+No game launch, GPU, Present, controller automation or measured game timing is
+involved in this test. Durations are deliberately synthetic test inputs.
+
+                        Normal 250 ms    First 250 ms after recovery
+Steady control            30 updates          30 updates
+One-second overload       30 updates          63 updates
+
+Both scenarios deliver 480 ticks over four seconds: the defect mechanism is
+the distribution of updates in time, not an incorrect total update count.
+Published v1.2 and local scheduler headers match after newline normalization.
+This reproduces a speed-up mechanism compatible with #17. It does NOT establish
+that every acceleration in Tyrbringr's actual gameplay has this sole cause.
+
+Next implementation must address bounded recovery of the fixed simulation
+clock and its coupling to scene preparation. Do not simply optimize instructions
+until overdue simulation runs faster, change attack multipliers, or declare a
+V-Sync fix: the mechanism reproduced without V-Sync or a graphics device.
+Time lost under overload, simulation catch-up and rendering must have an explicit
+policy. Preserve input/gameplay timers/camera behavior; do not silently skip the
+camera/effect preparation function based on a failed render-slot acquisition.
+Any reduction in redundant CPU work or frame time remains unmeasured.
+
+2. #16 — high urgency and potentially high CPU impact, cost unmeasured.
+https://github.com/xPXavierx/bleach-soul-resurreccion-recomp/issues/16
+FPS drops with dialogue/objective pop-ups, camera movement and many enemies.
+Same reported hardware/settings; also observed occasionally at 60 FPS.
+This supplies a concrete trigger missing from #14. Separate UI/dialogue overhead
+from enemy geometry/animation before choosing a rewrite. The existing timings
+include draw-count changes; they cannot isolate dialogue cost by themselves.
+
+A dialogue-induced delay could feed the debt mechanism in #17. This is a
+hypothesis joining the two reports, not an established shared root cause.
+Next performance capture should tag visible-dialogue intervals and record CPU
+work per presented frame and stage dependencies. Compare the same scene/camera;
+exclude V-Sync wait from useful CPU work. Reuse prior data where sufficient.
+Avoid a series of speculative micro-optimizations or redundant full launches.
+
+The private game build lifts libfont/libfontFT/libfreetype firmware PRXs through
+generate_fonts.py. Editing the generic HLE cellFont.c rasterizer without proving
+it is the active path would be an unjustified optimization.
+
+3. #18 — medium urgency, visual quality, not an established FPS opportunity.
+https://github.com/xPXavierx/bleach-soul-resurreccion-recomp/issues/18
+Requests a DoF toggle because distant scenery appears blurred/duplicated at 4K.
+native_graphics.h disables the final softening pass and fixes scene resolve
+sampling, but explicitly preserves DoF and bloom coefficients. Thus the earlier
+sharpness fix does not supply the requested toggle. Identify the actual DoF
+pass before changing it; do not relabel the existing final filter as DoF.
+
+4. #19 — planned usability work, lower priority for CPU performance.
+https://github.com/xPXavierx/bleach-soul-resurreccion-recomp/issues/19
+Controller rebinding and automatic Xbox/Nintendo prompts. The older #13 is
+closed and overlaps the prompt request. Separate input mapping (current XInput
+button mapping is fixed in cellPad.c) from game prompt artwork/resources.
+
+Validation and state
+The only executed new test was the deterministic scheduler experiment. No game
+launch, game/runtime change, new performance claim or production binary was
+made in this triage. Previous rejected math/page-permission candidates remain
+rejected. Normal local test launcher remains outputs/cpu-bounded/Jogar/
+Bleach Launcher.exe; public installer remains v1.2.
+
+Account query during triage: 83% weekly remaining; purchased balance 0.
