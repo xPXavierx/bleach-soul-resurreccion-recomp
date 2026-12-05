@@ -1,0 +1,69 @@
+Issue #17: bounded simulation recovery — 2026-12-05
+
+Problem and change
+The native scheduler retained overdue simulation ticks and executed one on
+each scene attempt until all debt was repaid. After a CPU stall, this could
+temporarily advance gameplay much faster than the configured simulation rate.
+
+BleachSimulationDeadline now distinguishes ordinary sub-step wake jitter from
+a missed complete step. Small jitter preserves the rational clock phase. When
+at least one complete additional step is overdue, the deadline is reanchored
+to the current time; exactly one ordinary gameplay step is delivered and the
+next step is scheduled in the future. Both dispatch and capped schedules use
+the same policy. The discarded lateness and rebase count are logged alongside
+the existing periodic native-engine counters.
+
+Movement, animation, timer increments, substep ratios, original 60 Hz callback
+clock, camera/effect preparation, frame ownership and presentation are unchanged.
+The time that could not be simulated during overload stays paused; it is not
+repaid through accelerated gameplay after the overload. This does not eliminate
+slowdown if the CPU cannot sustain the selected update rate. It is not a CPU/FPS
+optimization claim and does not claim to resolve issue #16.
+
+Regression evidence
+bleach-recomp/tests/test_engine_schedule.cpp uses the real scheduler headers.
+Before the change: the 120 Hz overload test delivered 61 updates in the first
+250 ms after recovery and failed its normal-cadence assertion.
+After: 30 updates in that window. Tests also pass at 30, 60 and 240 Hz, across
+three clock frequencies, with small wake jitter, a long pause, a busy renderer,
+uncapped rendering and the legacy capped scheduler. Stable runs retain the
+exact normal tick count and rational deadline phase. Finite rolling windows
+allow one boundary tick; they do not allow a sustained accelerated recovery.
+
+Single integrated validation
+One 90-second execution, Episode 10, 4K, 120 Hz configuration, V-Sync ON,
+scripted forward movement and square-button attacks. A private diagnostic
+build injected one 250.4847 ms delay on the main thread during gameplay.
+The live scheduler recorded:
+- First 250 ms after the injected stall: 30 gameplay updates.
+- Maximum rolling 250 ms count in the next two seconds: 31 (boundary tick).
+- Two seconds immediately before the stall: 238 gameplay updates.
+- Two seconds immediately after the stall: 238 gameplay updates.
+- Rebase count at the stall: 3 -> 4; discarded lag: 248.6379 ms.
+- Gameplay tick ratio remained 4 throughout the trace (120 Hz / original 30 Hz).
+- Process exit code 0, no crash-handler message.
+
+The screenshot verifies the expected Episode 10 scene. Input logs show all
+12 scripted attacks were submitted. These are scheduler/integration checks,
+not a frame-by-frame oracle for every character's animation or every episode.
+No repeated game benchmark was run and no FPS improvement is asserted.
+
+Build and delivery
+The normal binary was built from the same runtime sources with the injected
+delay and trace code absent. Its bytes were checked for those diagnostic
+markers, and the packaged binary hash matches the normal executable:
+d5103130438d206f47df94ed945bbce58bd17b604f9b57be67c1dc7dfab2a8ae
+
+Local launcher (relative to the task workspace, outside this source repository):
+outputs/issue17-clock/Jogar/Bleach Launcher.exe
+It uses the user's normal settings/dump/saves and auxiliary folders from the
+installed game. This is a local test package, not a standalone installer.
+Accepted bounded-geometry and original-index improvements are retained.
+Private build/repro/verification artifacts: outputs/issue17-clock/.
+Use that folder's production-link.rsp as the new link baseline for later work;
+linking directly from the older cpu-bounded baseline would omit the clock fix.
+
+The public v1.2 installer and GitHub issue state have not been changed.
+Next performance task is #16: isolate dialogue/UI overhead and high-enemy-density
+CPU work per presented frame, rather than repeat the rejected instruction or
+page-permission experiments.

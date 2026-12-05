@@ -203,8 +203,8 @@ extern "C" int bleach_engine_frame_begin(ppu_context* ctx) {
         QueryPerformanceCounter(&now);
     }
     if(trace_begin)ps3_ft_usleep((uint32_t)ctx->thread_id,0x0001ce58,trace_begin,ps3_ft_now());
-    // A debugger/suspend gap pauses this experimental domain, never runs a
-    // burst of minutes of stale gameplay. Ordinary timing debt is retained.
+    // A debugger/suspend gap resets both timelines. Shorter gameplay stalls
+    // use the simulation clock's one-step bounded recovery in begin().
     const uint64_t simulation_deadline=driven?bleach_engine_dispatch->simulation.deadline:schedule->simulation.deadline;
     if((uint64_t)now.QuadPart>simulation_deadline+(uint64_t)frequency.QuadPart*4) {
         if(driven)bleach_engine_dispatch.reset(new BleachEngineDispatchSchedule(now.QuadPart,frequency.QuadPart,rate==UINT32_MAX?0:rate));
@@ -242,10 +242,13 @@ extern "C" int bleach_engine_frame_begin(ppu_context* ctx) {
     const uint64_t frames=driven?bleach_engine_dispatch->frames:schedule->frames;
     const uint64_t ticks=driven?bleach_engine_dispatch->ticks:schedule->ticks;
     const uint64_t skipped=driven?bleach_engine_dispatch->skipped_render_slots:schedule->skipped_render_slots;
+    const auto& simulation_clock=driven?bleach_engine_dispatch->simulation:schedule->simulation;
     if(frames%240==0)
-        fprintf(stderr,"[native-engine] scenes=%llu updates=%llu skipped_render_slots=%llu game_counter=%u\n",
+        fprintf(stderr,"[native-engine] scenes=%llu updates=%llu skipped_render_slots=%llu game_counter=%u simulation_rebases=%llu discarded_lag_ms=%.3f\n",
             (unsigned long long)frames,(unsigned long long)ticks,
-            (unsigned long long)skipped,vm_read32(game+0x14));
+            (unsigned long long)skipped,vm_read32(game+0x14),
+            (unsigned long long)simulation_clock.rebases,
+            (double)simulation_clock.discarded_lag*1000.0/frequency.QuadPart);
     (void)ctx;return bleach_engine_update?2:1;
 }
 /* BLEACH_ACTOR_TRACE=<start s>:<path>: for 15 s, one line per simulation tick

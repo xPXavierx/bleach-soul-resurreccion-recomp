@@ -15,30 +15,55 @@ static inline unsigned bleach_simulation_hz() {
     return hz;
 }
 
-/* Two independent rational timelines. Missed rendering slots are discarded,
- * but simulation debt is retained: no multiplication of per-tick movement or
- * timers, and no artificial vblank pulses. Catch-up presently executes one
- * tick per scene build; multiple simulation ticks per build is future work. */
+/* A fixed gameplay step is not a debt to replay at CPU speed after a stall.
+ * Keep sub-step wake jitter on the rational timeline, so normal scheduling
+ * noise does not slow the game. Once a whole additional step is overdue,
+ * reanchor at the current time and deliver ONE ordinary step. Time the game
+ * could not simulate stays paused; movement, animation and timer increments
+ * are never multiplied and no stale scenes are generated to repay that time.
+ * This bounds recovery in both scheduling modes, independently of Present. */
+struct BleachSimulationDeadline : BleachClockDeadline {
+    uint64_t rebases=0, discarded_lag=0;
+    BleachSimulationDeadline(uint64_t now,uint64_t frequency,uint32_t hz)
+        :BleachClockDeadline(now,frequency,hz){}
+    bool consume(uint64_t now) {
+        if(now<deadline)return false;
+        const uint64_t late=now-deadline;
+        const uint64_t period=quotient+(remainder!=0);
+        if(late>=period) {
+            deadline=now;
+            discarded_lag+=late;
+            ++rebases;
+        }
+        // Preserve the fractional carry, including across a rebase.
+        advance();return true;
+    }
+};
+
+/* Independent render and fixed-step simulation timelines. Missed render
+ * slots are discarded; simulation uses bounded recovery rather than bursts. */
 struct BleachEngineSchedule {
-    BleachClockDeadline render, simulation;
+    BleachClockDeadline render;
+    BleachSimulationDeadline simulation;
     uint64_t frames=0, ticks=0, skipped_render_slots=0;
     BleachEngineSchedule(uint64_t now,uint64_t frequency,uint32_t rate)
         :render(now,frequency,rate),simulation(now,frequency,bleach_simulation_hz()){}
     bool begin(uint64_t now) {
         ++frames;
-        bool update=now>=simulation.deadline;
-        if(update){simulation.advance();++ticks;}
+        bool update=simulation.consume(now);
+        if(update)++ticks;
         render.advance();
         while(render.deadline<=now){render.advance();++skipped_render_slots;}
         return update;
     }
 };
 
-/* Buffer-driven dispatch keeps simulation debt independent of presentation.
+/* Buffer-driven dispatch keeps the simulation clock independent of presentation.
  * A busy renderer never advances the render deadline. Simulation can still
  * execute, using the game's existing rejected-submission cleanup path. */
 struct BleachEngineDispatchSchedule {
-    BleachClockDeadline render, simulation;
+    BleachClockDeadline render;
+    BleachSimulationDeadline simulation;
     bool unlimited;
     uint64_t frames=0, ticks=0, skipped_render_slots=0;
     BleachEngineDispatchSchedule(uint64_t now,uint64_t frequency,uint32_t rate)
@@ -54,8 +79,8 @@ struct BleachEngineDispatchSchedule {
     }
     bool begin(uint64_t now) {
         ++frames;
-        if(now<simulation.deadline)return false;
-        simulation.advance();++ticks;return true;
+        if(!simulation.consume(now))return false;
+        ++ticks;return true;
     }
     void submitted(uint64_t now) {
         if(unlimited)return;
