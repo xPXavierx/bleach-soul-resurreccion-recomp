@@ -100,7 +100,8 @@ static LRESULT CALLBACK null_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_CLOSE:
         s_state.window_closed = 1;
-        DestroyWindow(hwnd);
+        /* Keep the swap chain valid until its owner finishes draining. */
+        ShowWindow(hwnd, SW_HIDE);
         return 0;
 
     case WM_DESTROY:

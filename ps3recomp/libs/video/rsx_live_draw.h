@@ -57,6 +57,10 @@ void rsx_live_draw_set_source_watch(rsx_live_source_watch_fn);
 typedef void (*rsx_live_pixel_constants_fn)(u64 program, float resolution_scale,
                                           u32* words, u32 vectors);
 void rsx_live_draw_set_pixel_constants_filter(rsx_live_pixel_constants_fn);
+/* Optional title shader for a single normalized 2D color output. Evaluated
+ * on a pipeline cache miss. Return NULL to use the RSX translation. */
+typedef const char* (*rsx_live_pixel_shader_fn)(u64 program, float scale, u32 vectors);
+void rsx_live_draw_set_pixel_shader(rsx_live_pixel_shader_fn);
 
 /* Whether the live draw path is enabled this run (reads RSX_DRAW once).
  * Cheap; safe to call from the hot method hook. */

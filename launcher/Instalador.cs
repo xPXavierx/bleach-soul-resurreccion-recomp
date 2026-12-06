@@ -197,6 +197,7 @@ static class Locais
 class Escolhas
 {
     public string Destino, Jogo, Pup;   // Pup null: downloaded from Sony (when the firmware is still needed)
+    public string HashAceito;
     public bool Desktop = true, Menu = true;
 }
 
@@ -212,6 +213,27 @@ static class Operacoes
 
     // progresso(step, 0..1000, detail).
     public static void Instalar(Escolhas o, Action<int, int, string> progresso, Func<bool> cancelado)
+    {
+        string revisao = null;
+        bool publicada = false;
+        try
+        {
+            if (o.HashAceito != null)
+            {
+                revisao = Path.Combine(o.Destino, "bin", "revisions", Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(revisao);
+            }
+            Instalar(o, progresso, cancelado, revisao, ref publicada);
+        }
+        finally
+        {
+            // Only discard a private staging directory if it has not been activated.
+            if (revisao != null && !publicada)
+                try { Directory.Delete(revisao, true); } catch (IOException) { }
+        }
+    }
+
+    static void Instalar(Escolhas o, Action<int, int, string> progresso, Func<bool> cancelado, string revisao, ref bool publicada)
     {
         var p = Pacote.Localizar();
         if (p == null) throw new Exception(L.T("incompleto"));
@@ -258,14 +280,15 @@ static class Operacoes
             // An unreadable optional illustration must not prevent installation.
             try { IconeLauncher.Aplicar(destino,raizJogo); }
             catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
-            if (!Dump.ElfPronto())
+            string atual = Dump.HashEbootDivergente(Path.Combine(raizJogo, "PS3_GAME", "USRDIR", "EBOOT.BIN"));
+            if (atual != o.HashAceito) throw new Exception(L.T("eboot_mudou"));
+            if (revisao != null || !Dump.ElfPronto())
             {
-                string erro = Dump.Decifrar(raizJogo);
+                string erro = Dump.Decifrar(raizJogo, atual, revisao == null ? Instalacao.Elf : Path.Combine(revisao, "EBOOT.elf"));
                 if (erro != null) throw new Exception(erro);
             }
         }
         finally { dump.Fechar(); }
-        var cfg = Opcoes.Ler(); cfg["jogo"] = o.Jogo; cfg["idioma"] = L.Idioma; cfg.Salvar();   // the launcher opens ready
         progresso(1, 1000, "EBOOT.elf ✓");
 
         // 3. The PS3 system fonts and font modules, from Sony's firmware file.
@@ -303,13 +326,24 @@ static class Operacoes
 
             // 5. The game, recompiled on this PC.
             progresso(4, 0, L.T("sub_1"));
-            Compilacao.Construir(ferramentas, Path.Combine(destino, "fonte"), Instalacao.Elf, prx, trabalho,
-                Path.Combine(destino, "bin"), Log, (etapa, feito, total) =>
+            string elf = revisao == null ? Instalacao.Elf : Path.Combine(revisao, "EBOOT.elf");
+            string hashElf = revisao == null ? null : Util.Sha256(elf);
+            Compilacao.Construir(ferramentas, Path.Combine(destino, "fonte"), elf, prx, trabalho,
+                revisao ?? Path.Combine(destino, "bin"), Log, (etapa, feito, total) =>
                 {
                     // Generating the code takes ~1 minute, compiling all the rest.
                     if (etapa == 6) progresso(4, 60 + Mil(feito, total) * 93 / 100, L.F("compilando", feito, total));
                     else progresso(4, etapa < 6 ? etapa * 10 : 990, L.T("sub_" + etapa));
-                }, cancelado);
+                }, cancelado, hashElf);
+            if (revisao != null)
+            {
+                string registro = Path.Combine(Dump.Revisoes, o.HashAceito + ".txt");
+                string temporario = Path.Combine(revisao, "revision.tmp");
+                File.WriteAllLines(temporario, new[] { Path.GetFileName(revisao), hashElf });
+                if (File.Exists(registro)) File.Replace(temporario, registro, null);
+                else File.Move(temporario, registro);
+                publicada = true;
+            }
         }
         finally
         {
@@ -319,6 +353,7 @@ static class Operacoes
         }
 
         // 6. Shortcuts.
+        var cfg = Opcoes.Ler(); cfg["jogo"] = o.Jogo; cfg["idioma"] = L.Idioma; cfg.Salvar();
         progresso(5, 500, "");
         string launcher = Path.Combine(destino, "Bleach Launcher.exe");
         Atalhos.CriarOpcoes(destino);
@@ -595,7 +630,7 @@ class JanelaInstalador : Form
         rJogo.Text = L.T("seu_jogo"); escolherJogo.Text = L.T("escolher");
         detalhesEboot.Text = "SHA-256…";
         detalhesEboot.Visible = pagina == 1 && hashDivergente != null;
-        if (hashDivergente != null) estadoJogo.Text = "✗ " + L.T("eboot_versao");
+        if (hashDivergente != null) estadoJogo.Text = "⚠ " + L.T("eboot_experimental");
         rFirmware.Text = L.T("firmware_ps3"); firmware.Opcoes[0].Text = L.T("fw_baixar"); firmware.Opcoes[1].Text = L.T("fw_arquivo");
         desktop.Text = L.T("atalho_desktop"); menu.Text = L.T("atalho_menu"); voltar.Text = L.T("voltar");
         if (pagina == 1) { MostrarEspaco(); MostrarFirmware(); }
@@ -693,7 +728,7 @@ class JanelaInstalador : Form
     // Checks the chosen dump right away: BLUS30769 and the original EBOOT.
     void ValidarJogo(string escolhida)
     {
-        jogoValido = false; escolhas.Jogo = null;
+        jogoValido = false; escolhas.Jogo = null; escolhas.HashAceito = null;
         hashDivergente = null;
         string origem = Dump.EhIso(escolhida) ? escolhida : (Dump.AcharRaiz(escolhida) ?? escolhida);
         jogo.Text = origem;
@@ -706,15 +741,17 @@ class JanelaInstalador : Form
             string bin = raiz == null ? null : Path.Combine(raiz, "PS3_GAME", "USRDIR", "EBOOT.BIN");
             if (raiz == null || !File.Exists(bin)) erro = dump.Iso && raiz == null ? L.T("iso_falhou") : L.T("sem_eboot");
             else if (!Dump.EhBleach(raiz)) erro = L.T("nao_bleach");
-            else if ((hashDivergente = Dump.HashEbootDivergente(bin)) != null) erro = L.T("eboot_versao");
-            else if (Arte.GuardarDoDump(raiz)) { fundo = Arte.Fundo(); Invalidate(); }
+            else {
+                hashDivergente = Dump.HashEbootDivergente(bin);
+                if (Arte.GuardarDoDump(raiz)) { fundo = Arte.Fundo(); Invalidate(); }
+            }
         }
         catch (Exception ex) { erro = ex.Message; }
         finally { dump.Fechar(); Cursor = Cursors.Default; }
         jogoValido = erro == null;
         if (jogoValido) escolhas.Jogo = origem;
-        estadoJogo.Text = jogoValido ? "✓ BLUS30769" : "✗ " + erro;
-        estadoJogo.ForeColor = jogoValido ? Ok : Ruim;
+        estadoJogo.Text = !jogoValido ? "✗ " + erro : hashDivergente == null ? "✓ BLUS30769" : "⚠ " + L.T("eboot_experimental");
+        estadoJogo.ForeColor = !jogoValido ? Ruim : hashDivergente == null ? Ok : Atencao;
         detalhesEboot.Visible = pagina == 1 && hashDivergente != null;
         AtualizarBotao();
     }
@@ -759,6 +796,10 @@ class JanelaInstalador : Form
         if (pagina == 0) { Mostrar(1); return; }
         try { escolhas.Destino = Path.GetFullPath(pasta.Text.Trim()); }
         catch { MessageBox.Show(this, L.T("pasta_invalida"), Text); return; }
+        if (hashDivergente != null && MessageBox.Show(this,
+            L.T("eboot_versao") + "\n\n" + L.T("eboot_confirmar") + "\n\nSHA-256: " + hashDivergente,
+            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        escolhas.HashAceito = hashDivergente;
         escolhas.Desktop = desktop.Checked; escolhas.Menu = menu.Checked;
         Mostrar(2);
         foreach (var l in etapas) l.Por("○", Pendente, "");

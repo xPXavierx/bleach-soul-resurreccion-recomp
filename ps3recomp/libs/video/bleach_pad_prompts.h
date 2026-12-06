@@ -9,7 +9,8 @@ extern volatile LONG g_pad_hardware_port0;
 #include "../input/pad_button_map.h"
 
 enum prompt_family { PROMPT_PS, PROMPT_XBOX, PROMPT_NINTENDO, PROMPT_KEYBOARD };
-enum prompt_atlas { PROMPT_NONE, PROMPT_COMMON, PROMPT_BATTLE, PROMPT_TABS, PROMPT_TITLE, PROMPT_MOVES };
+enum prompt_atlas { PROMPT_NONE, PROMPT_COMMON, PROMPT_BATTLE, PROMPT_TABS, PROMPT_TITLE, PROMPT_MOVES,
+                    PROMPT_IGNITION, PROMPT_STICK_HINT, PROMPT_RANKING, PROMPT_ATLAS_COUNT };
 typedef struct { int x, y, w, h, action, pressed; } prompt_cell;
 
 static int prompt_atlas_id(uint64_t hash)
@@ -20,6 +21,9 @@ static int prompt_atlas_id(uint64_t hash)
     case 0x58ebf4b195f8ee7cULL: return PROMPT_TABS;
     case 0xf9a096497eea0807ULL: return PROMPT_TITLE;
     case 0x113a6b9c61e0f25bULL: return PROMPT_MOVES;
+    case 0x34c10e40cb70ed98ULL: return PROMPT_IGNITION;
+    case 0xae40422c4e11ac22ULL: return PROMPT_STICK_HINT;
+    case 0xdfc70e27d0319072ULL: return PROMPT_RANKING;
     default: return PROMPT_NONE;
     }
 }
@@ -400,6 +404,13 @@ static const prompt_cell prompt_battle_cells[] = {{0,556,52,52,12,0},{52,556,52,
 static const prompt_cell prompt_tabs_cells[] = {{140,28,40,20,10,0},{192,28,40,20,11,0}};
 static const prompt_cell prompt_title_cells[] = {{804,8,108,36,3,0},{804,60,108,36,3,0}};
 static const prompt_cell prompt_moves_cells[] = {{392,0,32,20,13,0},{12,32,36,32,12,0},{12,68,36,32,13,0},{12,104,36,28,8,0},{12,140,36,28,8,0},{12,208,36,28,12,0},{12,244,36,12,13,0}};
+/* BTLCOMMONIMG 8.17 and 8.33 contain their own L2 artwork, separate from
+ * the shared shoulder icons. The adjacent highlights are distinct sprites. */
+static const prompt_cell prompt_ignition_cells[] = {{8,0,48,32,8,0}};
+static const prompt_cell prompt_stick_hint_cells[] = {{72,92,64,32,8,0}};
+static const prompt_cell prompt_ranking_cells[] = {
+    {396,0,52,28,10,0},{448,0,52,28,11,0},{396,28,52,32,8,0},{448,28,52,32,9,0}
+};
 typedef struct {
     const prompt_cell* cells;
     size_t count, bytes;
@@ -408,8 +419,12 @@ typedef struct {
 static const prompt_sheet prompt_sheets[] = {
     {NULL,0,0,0},{prompt_common_cells,sizeof prompt_common_cells/sizeof *prompt_common_cells,256*256*4,256},
     {prompt_battle_cells,4,1024*1024,1024},{prompt_tabs_cells,2,512*64,512},{prompt_title_cells,2,1024*512,1024},
-    {prompt_moves_cells,7,512*256,512}
+    {prompt_moves_cells,7,512*256,512},
+    {prompt_ignition_cells,1,128*128,128},{prompt_stick_hint_cells,1,256*128*4,256},
+    {prompt_ranking_cells,4,512*128,512}
 };
+
+static int prompt_is_argb(int atlas) { return atlas==PROMPT_COMMON || atlas==PROMPT_STICK_HINT; }
 
 static void prompt_crop(int atlas, size_t i, const prompt_cell* c, int* height, int* top)
 {
@@ -420,7 +435,7 @@ static void prompt_crop(int atlas, size_t i, const prompt_cell* c, int* height, 
 
 static uint8_t* prompt_source(int atlas, int family, const uint8_t* src, size_t span)
 {
-    if (family==PROMPT_PS || family==PROMPT_KEYBOARD || !src || atlas<=0 || atlas>=6 || span!=prompt_sheets[atlas].bytes) return NULL;
+    if (family==PROMPT_PS || family==PROMPT_KEYBOARD || !src || atlas<=0 || atlas>=PROMPT_ATLAS_COUNT || span!=prompt_sheets[atlas].bytes) return NULL;
     uint8_t map[16], inverse[16];
     pad_parse_map(getenv("PAD_BUTTON_MAP"),map);
     for (int i=0;i<16;++i) inverse[map[i]]=(uint8_t)i;
@@ -431,7 +446,7 @@ static uint8_t* prompt_source(int atlas, int family, const uint8_t* src, size_t 
         /* The last Circle on the move sheet wraps into its top row. */
         int glyph_h, crop_y;
         prompt_crop(atlas, i, c, &glyph_h, &crop_y);
-        if (!prompt_paint(copy,prompt_sheets[atlas].width,atlas==PROMPT_COMMON,c,inverse,glyph_h,crop_y,family)) {
+        if (!prompt_paint(copy,prompt_sheets[atlas].width,prompt_is_argb(atlas),c,inverse,glyph_h,crop_y,family)) {
             free(copy); return NULL;
         }
     }

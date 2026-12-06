@@ -265,7 +265,7 @@ static class Compilacao
 
     // Runs construir.py; progresso(sub-step 1..7, done, total). The output goes to the log.
     public static void Construir(string[] ferramentas, string kit, string elf, string[] prx, string trabalho, string bin,
-                                 string log, Action<int, int, int> progresso, Func<bool> cancelado)
+                                 string log, Action<int, int, int> progresso, Func<bool> cancelado, string hashExperimental = null)
     {
         // The sources go next to the tools too, so no build path depends on the chosen install folder.
         string copia = Path.Combine(trabalho, "kit");
@@ -278,6 +278,7 @@ static class Compilacao
                       "\" --kit \"" + kit + "\" --toolchain \"" + ferramentas[3] + "\" --cmake \"" + ferramentas[1] +
                       "\" --ninja \"" + ferramentas[2] + "\" --trabalho \"" + Path.Combine(trabalho, "jogo") +
                       "\" --saida \"" + bin + "\" --jobs " + Sistema.Tarefas();
+        if (hashExperimental != null) args += " --experimental-elf-sha256 " + hashExperimental;
         var psi = new ProcessStartInfo(ferramentas[0], args)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,

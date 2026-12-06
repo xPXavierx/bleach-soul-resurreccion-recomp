@@ -168,6 +168,7 @@ static u32 s_next_heap_id = 1;
  * so a parked or held exit still records what was asked for. */
 int g_sys_process_exit_called = 0;
 s32 g_sys_process_exit_code   = 0;
+void (*g_before_process_exit)(void) = NULL;
 
 void sys_process_exit(s32 exitcode)
 {
@@ -196,6 +197,7 @@ void sys_process_exit(s32 exitcode)
 #endif
         }
     }
+    if (g_before_process_exit) g_before_process_exit();
     exit(exitcode);
 }
 

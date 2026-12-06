@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>   /* the host UI language */
 #endif
@@ -50,6 +51,17 @@ typedef struct {
 } SysutilCallbackSlot;
 
 static SysutilCallbackSlot s_callbacks[CELL_SYSUTIL_MAX_CALLBACKS];
+static atomic_bool s_exit_requested;
+
+void cellSysutilRequestExitGame(void)
+{
+    atomic_store(&s_exit_requested, 1);
+}
+
+int cellSysutilExitGamePending(void)
+{
+    return atomic_load(&s_exit_requested);
+}
 
 /* ---------------------------------------------------------------------------
  * Sysutil event queue.
@@ -256,6 +268,18 @@ s32 cellSysutilCheckCallback(void)
                                (uint64_t)e.param,
                                (uint64_t)s_callbacks[e.slot].userdata,
                                0, 0, 0, 0, 0);
+        }
+    }
+    /* The window thread only posts the request. Run callbacks on the game's
+     * sysutil thread, after queued work and once a callback is registered. */
+    if (g_ps3_guest_caller && atomic_load(&s_exit_requested)) {
+        int first = 0;
+        while (first < CELL_SYSUTIL_MAX_CALLBACKS && !s_callbacks[first].registered) ++first;
+        if (first < CELL_SYSUTIL_MAX_CALLBACKS && atomic_exchange(&s_exit_requested, 0)) {
+            for (int i = first; i < CELL_SYSUTIL_MAX_CALLBACKS; ++i)
+                if (s_callbacks[i].registered)
+                    g_ps3_guest_caller(s_callbacks[i].guest_opd, CELL_SYSUTIL_REQUEST_EXITGAME,
+                                       0, s_callbacks[i].userdata, 0, 0, 0, 0, 0);
         }
     }
     return CELL_OK;

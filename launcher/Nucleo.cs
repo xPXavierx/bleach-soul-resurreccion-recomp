@@ -16,7 +16,7 @@ static class Instalacao
     public const string Titulo = "Bleach: Soul Resurrección";
     public const string NomeAtalho = "Bleach Soul Resurrección";
     public const string Id = "BleachSoulResurreccion";   // ASCII: data folder, registry key
-    public const string Versao = "1.3";
+    public const string Versao = "1.3.1";
 
     // The launcher's folder: bin\, configuracao.json, rpcs3\, firmware\ (personal build).
     public static string Pasta = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
@@ -25,9 +25,10 @@ static class Instalacao
     public static string Dados = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Id);
 
     public static string ArquivoCfg { get { return Path.Combine(Dados, "launcher.cfg"); } }
-    public static string Elf { get { return Path.Combine(Dados, "EBOOT.elf"); } }
+    public static string PastaRevisao;
+    public static string Elf { get { return Path.Combine(PastaRevisao ?? Dados, "EBOOT.elf"); } }
     public static string Logs { get { return Path.Combine(Dados, "logs"); } }
-    public static string Jogo { get { return Path.Combine(Pasta, "bin", "BleachRecomp.exe"); } }
+    public static string Jogo { get { return Path.Combine(PastaRevisao ?? Path.Combine(Pasta, "bin"), "BleachRecomp.exe"); } }
     public static string Launcher { get { return Path.Combine(Pasta, "Bleach Launcher.exe"); } }
     public static string Icone { get { return Path.Combine(Pasta, "Bleach Launcher.exe"); } }
 }
@@ -202,7 +203,7 @@ static class Util
 // The user's dump: an .iso (mounted by Windows while the game runs) or a folder with PS3_GAME.
 class Dump
 {
-    // Only this lift's EBOOT works: BLUS30769, the version the recompiled code was produced from.
+    // Reference US disc used to develop and verify the port.
     public const string ShaEbootBin = "bad22f5ef94f516235240efba9d8ba39ac5b0f025d734fe807dc973ccaec67fd";
     public const string ShaEbootElf = "49a9b10868fb9d0b954c1734708345a4669acaafb0402fdc6f02ac5c3360193f";
 
@@ -271,9 +272,46 @@ class Dump
     public static bool EhBleach(string raiz)
     {
         string sfo = Path.Combine(raiz, "PS3_GAME", "PARAM.SFO");
-        return File.Exists(sfo) && Encoding.ASCII.GetString(File.ReadAllBytes(sfo)).Contains("BLUS30769");
+        if (!File.Exists(sfo)) return false;
+        byte[] b = File.ReadAllBytes(sfo);
+        if (b.Length < 20 || BitConverter.ToUInt32(b, 0) != 0x46535000) return false;
+        long keys = BitConverter.ToUInt32(b, 8), values = BitConverter.ToUInt32(b, 12);
+        long count = BitConverter.ToUInt32(b, 16);
+        if (20 + 16 * count > keys || keys > values || values > b.Length) return false;
+        for (int i = 0; i < count; i++)
+        {
+            int entry = 20 + i * 16;
+            long key = keys + BitConverter.ToUInt16(b, entry);
+            if (key + 9 > values || Encoding.ASCII.GetString(b, (int)key, 9) != "TITLE_ID\0") continue;
+            long value = values + BitConverter.ToUInt32(b, entry + 12);
+            return BitConverter.ToUInt16(b, entry + 2) == 0x0204 &&
+                   BitConverter.ToUInt32(b, entry + 4) == 10 && value + 10 <= b.Length &&
+                   Encoding.ASCII.GetString(b, (int)value, 10) == "BLUS30769\0";
+        }
+        return false;
     }
-    public static bool ElfPronto() { return File.Exists(Instalacao.Elf) && Util.Sha256(Instalacao.Elf) == ShaEbootElf; }
+    public static string Revisoes { get { return Path.Combine(Instalacao.Pasta, "bin", "revisions"); } }
+
+    // Each successful experimental build records the ELF and native binary as a pair.
+    // Older installations have only the reference build and need no record.
+    public static bool SelecionarRevisao(string hash)
+    {
+        Instalacao.PastaRevisao = null;
+        if (hash == null) return File.Exists(Instalacao.Jogo);
+        string registro = Path.Combine(Revisoes, hash + ".txt");
+        if (!File.Exists(registro)) return false;
+        string[] linhas = File.ReadAllLines(registro);
+        Guid id;
+        if (linhas.Length != 2 || !Guid.TryParseExact(linhas[0], "N", out id)) return false;
+        string pasta = Path.Combine(Revisoes, id.ToString("N"));
+        string elf = Path.Combine(pasta, "EBOOT.elf");
+        if (!File.Exists(Path.Combine(pasta, "BleachRecomp.exe")) ||
+            !File.Exists(elf) || Util.Sha256(elf) != linhas[1]) return false;
+        Instalacao.PastaRevisao = pasta;
+        return true;
+    }
+    public static bool ElfPronto() { return Instalacao.PastaRevisao != null ||
+        (File.Exists(Instalacao.Elf) && Util.Sha256(Instalacao.Elf) == ShaEbootElf); }
 
     public static string HashEbootDivergente(string bin)
     {
@@ -287,15 +325,16 @@ class Dump
     }
 
     // Decrypts the dump's EBOOT.BIN once into the data folder. Returns null or an error message.
-    public static string Decifrar(string raiz)
+    public static string Decifrar(string raiz, string hashAceito = null, string destino = null)
     {
         string bin = Path.Combine(raiz, "PS3_GAME", "USRDIR", "EBOOT.BIN");
         string divergente = HashEbootDivergente(bin);
-        if (divergente != null) return DetalhesEboot(divergente);
+        if (divergente != hashAceito) return L.T("eboot_mudou");
+        destino = destino ?? Instalacao.Elf;
         // A package from before the data folder kept it in dados\.
         string antigo = Path.Combine(Instalacao.Pasta, "dados", "EBOOT.elf");
         Directory.CreateDirectory(Instalacao.Dados);
-        if (File.Exists(antigo) && Util.Sha256(antigo) == ShaEbootElf) { File.Copy(antigo, Instalacao.Elf, true); return null; }
+        if (hashAceito == null && File.Exists(antigo) && Util.Sha256(antigo) == ShaEbootElf) { File.Copy(antigo, destino, true); return null; }
         string rpcs3 = Util.Rpcs3();
         if (rpcs3 == null) return L.T("sem_rpcs3");
         string temp = Path.Combine(Path.GetTempPath(), "bleach-decrypt-" + Guid.NewGuid().ToString("N"));
@@ -304,10 +343,11 @@ class Dump
             Directory.CreateDirectory(temp);
             string copia = Path.Combine(temp, "EBOOT.BIN");
             File.Copy(bin, copia);
+            if (HashEbootDivergente(copia) != hashAceito) return L.T("eboot_mudou");
             Util.RodarRpcs3(rpcs3, "--decrypt \"" + copia + "\"", 180000);
             string saida = Path.Combine(temp, "EBOOT.elf");
-            if (!File.Exists(saida) || Util.Sha256(saida) != ShaEbootElf) return L.T("eboot_falhou");
-            File.Copy(saida, Instalacao.Elf, true);
+            if (!File.Exists(saida) || (hashAceito == null && Util.Sha256(saida) != ShaEbootElf)) return L.T("eboot_falhou");
+            File.Copy(saida, destino, true);
             return null;
         }
         catch (Exception ex) { return L.T("eboot_erro") + ex.Message; }
@@ -541,9 +581,12 @@ static class Execucao
 
         string dados = Instalacao.Dados;
         var controles = Opcoes.Ler();
+        e["BLEACH_DOF"] = controles["dof"] == "off" ? "off" : "on";
         e["PAD_BUTTON_MAP"] = controles["botoes"];
         e["BLEACH_PAD_ICONS"] = controles.Ou("icones", "auto");
         e["PS3_TITLE"] = Instalacao.Titulo;
+        if (Instalacao.PastaRevisao != null)
+            e["BLEACH_FFMPEG"] = Path.Combine(Instalacao.Pasta, "bin", "ffmpeg.exe");
         e["PS3_VFS_ROOT"] = Util.ParaJogo(raizJogo.TrimEnd('\\'));
         // Translated copies of a few disc files, built by the launcher from this dump (Traducao.cs).
         e["PS3_VFS_OVERLAY"] = overlay == null ? null : Util.ParaJogo(overlay);

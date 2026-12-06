@@ -75,6 +75,7 @@ def main():
     os.environ['PYTHONUTF8'] = '1'
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--elf', type=Path, required=True)
+    p.add_argument('--experimental-elf-sha256', help='attempt this specific untested US executable; all patch and SPU checks still apply')
     p.add_argument('--firmware', type=Path, required=True)
     p.add_argument('--kit', type=Path, required=True)
     p.add_argument('--toolchain', type=Path)
@@ -89,8 +90,17 @@ def main():
 
     elf = a.elf.resolve()
     payload = elf.read_bytes()
-    if sha(payload) != ELF_HASH:
+    digest = sha(payload)
+    if a.experimental_elf_sha256 is not None and digest != a.experimental_elf_sha256:
+        raise SystemExit('Experimental EBOOT.elf SHA-256 changed before compilation.')
+    if digest != ELF_HASH and not a.experimental_elf_sha256:
         raise SystemExit('Este EBOOT não é o do BLUS30769 usado por esta recompilação.')
+    if digest != ELF_HASH:
+        if len(payload) < 64 or payload[:7] != b'\x7fELF\x02\x02\x01' or payload[18:20] != b'\x00\x15':
+            raise SystemExit('Expected a decrypted big-endian PowerPC64 ELF executable.')
+        if a.sem_edicoes:
+            raise SystemExit('Experimental builds require all recorded patch checks.')
+        print('Experimental BLUS30769 EBOOT.elf SHA-256: ' + digest, flush=True)
     kit = a.kit.resolve()
     sdk = kit / 'ps3recomp'
     host = kit / 'bleach-recomp'

@@ -107,6 +107,9 @@ extern const char* ppu_vfs_root;              /* host dir the PS3 mount points m
  * entry function unwound instead. */
 extern int     g_sys_process_exit_called;
 extern int32_t g_sys_process_exit_code;
+void cellSysutilRequestExitGame(void);
+int cellSysutilExitGamePending(void);
+extern void (*g_before_process_exit)(void);
 
 /* Host-provided symbols the runtime and the HLE libraries link against. */
 uint8_t* vm_base = nullptr;
@@ -149,6 +152,7 @@ extern "C" void rsx_live_draw_present(uint32_t);
 extern "C" void rsx_live_draw_dump_present_samples(void);
 extern "C" void rsx_live_draw_set_source_watch(int(*)(const void*,size_t,uint64_t*));
 extern "C" void rsx_live_draw_set_pixel_constants_filter(void(*)(uint64_t,float,uint32_t*,uint32_t));
+extern "C" void rsx_live_draw_set_pixel_shader(const char*(*)(uint64_t,float,uint32_t));
 extern "C" int rsx_null_backend_init(uint32_t,uint32_t,const char*);
 extern "C" int rsx_null_backend_pump_messages(void);
 extern "C" void* rsx_null_backend_get_hwnd(void);
@@ -176,6 +180,7 @@ static int rsx_backend_init(uint32_t w,uint32_t h,const char* title) {
             rsx_live_draw_set_frames_in_flight(2);
         bleach_graphics_init();
         rsx_live_draw_set_pixel_constants_filter(bleach_graphics_constants);
+        rsx_live_draw_set_pixel_shader(bleach_graphics_shader);
         if(rsx_null_backend_init(w,h,title)!=0)return -1;
         if(rsx_live_draw_init(rsx_null_backend_get_hwnd(),w,h,live_memory,nullptr)!=0)return -1;
         rsx_null_backend_suppress_present(1);live_graphics=true;return 0;
@@ -347,6 +352,24 @@ static void bleach_critical_thread()
     static const bool on=[]{const char* e=getenv("BLEACH_CRITICAL_PRIORITY");return e&&*e=='1';}();
     if(on)SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
 }
+#ifdef _WIN32
+static HANDLE native_render_thread;
+static DWORD game_main_thread;
+static std::atomic<bool> native_render_stop{false};
+
+static void finish_native_render()
+{
+    /* Game exit runs on the PPU entry thread. Keep the FIFO and vblank
+     * alive until guest shutdown has completed, then join their owners
+     * before the CRT starts destroying process-wide state. */
+    if (GetCurrentThreadId() != game_main_thread || !native_render_thread) return;
+    native_render_stop.store(true, std::memory_order_release);
+    if (WaitForSingleObject(native_render_thread, INFINITE) != WAIT_OBJECT_0) abort();
+    CloseHandle(native_render_thread);
+    native_render_thread = nullptr;
+    fprintf(stderr,"[native-shutdown] game finished; renderer joined\n");
+}
+#endif
 static DWORD WINAPI render_worker(LPVOID)
 {
     ps3_sample_register_thread(2);
@@ -380,7 +403,11 @@ static DWORD WINAPI render_worker(LPVOID)
     if (poll_ms < 1) poll_ms = 1;
     if (poll_ms > 16) poll_ms = 16;
 
+    ULONGLONG close_started=0;
     for (;;) {
+#ifdef _WIN32
+        if (native_render_stop.load(std::memory_order_acquire)) break;
+#endif
         native_poll_present_completions();
         cellGcm_fifo_kick_wait(poll_ms);
         ULONGLONG now = GetTickCount64();
@@ -422,24 +449,31 @@ static DWORD WINAPI render_worker(LPVOID)
             // or display pulse. The runtime serializes callback execution.
             ppu_gcm_pump();
 
-            static const ULONGLONG benchmark_origin=GetTickCount64();
+            static const ULONGLONG benchmark_origin=now;
             static const unsigned benchmark_seconds=[] {
                 const char* s=getenv("BLEACH_BENCHMARK_SECONDS");return s?(unsigned)strtoul(s,nullptr,10):0u;
             }();
-            if (rsx_backend_pump() != 0 || (benchmark_seconds &&
-                GetTickCount64()-benchmark_origin>=(ULONGLONG)benchmark_seconds*1000)) {
+            const bool window_closed=rsx_backend_pump()!=0;
+            if (!close_started && (window_closed || (benchmark_seconds &&
+                now-benchmark_origin>=(ULONGLONG)benchmark_seconds*1000))) {
 #ifdef _WIN32
-                if(live_graphics && !native_present_pending.empty()) {
-                    rsx_live_draw_flush();native_poll_present_completions();
-                }
-                fprintf(stderr,"[native-submission-summary] queued=%llu retired=%llu pending=%zu highwater=%zu\n",
-                    (unsigned long long)native_present_enqueued,(unsigned long long)native_present_retired,
-                    native_present_pending.size(),native_present_highwater);
-                simulation_clock.stop();
-                rsx_live_draw_dump_present_samples();
+                close_started=now;
+                fprintf(stderr,"[native-shutdown] %s requested game exit\n",window_closed?"window":"timer");
+                cellSysutilRequestExitGame();
+#else
+                exit(0);
 #endif
-                exit(0);                 /* user closed the native window */
             }
+#ifdef _WIN32
+            /* A stuck title can stop polling sysutil altogether. Keep this
+             * distinct from a successful close. Running CRT destructors on
+             * this thread while guest threads are live is precisely unsafe. */
+            if (close_started && now-close_started>=30000 && cellSysutilExitGamePending()) {
+                fprintf(stderr,"[native-shutdown] game did not accept the exit request within 30 s\n");
+                fflush(stderr);
+                _Exit(EXIT_FAILURE);
+            }
+#endif
             /* Present on a guest flip. A present on a fixed clock can catch the
              * drain mid-frame and flash a partial one. Before the first flip
              * present freely, so the window is not blank during boot. */
@@ -454,6 +488,16 @@ static DWORD WINAPI render_worker(LPVOID)
             }
         }
     }
+#ifdef _WIN32
+    simulation_clock.stop();
+    if(live_graphics && !native_present_pending.empty()) {
+        rsx_live_draw_flush();native_poll_present_completions();
+    }
+    fprintf(stderr,"[native-submission-summary] queued=%llu retired=%llu pending=%zu highwater=%zu\n",
+        (unsigned long long)native_present_enqueued,(unsigned long long)native_present_retired,
+        native_present_pending.size(),native_present_highwater);
+    rsx_live_draw_dump_present_samples();
+#endif
     return 0;
 }
 
@@ -555,7 +599,7 @@ extern "C" uint32_t prx_resolve_export(uint32_t);
 static LONG WINAPI bleach_crash_filter(EXCEPTION_POINTERS* e)
 {
     uintptr_t base = (uintptr_t)GetModuleHandleA(NULL);
-    fprintf(stderr, "[bleach-crash] exception=0x%08lX host-rva=0x%llX last-hle=%s\n",
+    fprintf(stderr, "[bleach-crash] exception=0x%08lX host-rva=0x%llX process-last-hle=%s\n",
             e->ExceptionRecord->ExceptionCode,
             (unsigned long long)(e->ContextRecord->Rip - base),
             g_last_hle_name ? g_last_hle_name : "none");
@@ -742,7 +786,14 @@ int main(int argc, char** argv)
     /* Install the guest-callback hook, then start the frame clock. It no-ops
      * until the title registers its vblank and flip handlers during init. */
     g_ps3_guest_caller = harness_guest_caller;
+#ifdef _WIN32
+    game_main_thread = GetCurrentThreadId();
+    g_before_process_exit = finish_native_render;
+    native_render_thread = CreateThread(NULL, 4u * 1024 * 1024, render_worker, NULL, 0, NULL);
+    if (!native_render_thread) return 1;
+#else
     CreateThread(NULL, 4u * 1024 * 1024, render_worker, NULL, 0, NULL);
+#endif
 
     printf("\n[boot] dispatching entry OPD 0x%08X (stack top 0x%08X)\n\n",
            entry, STACK_TOP);
@@ -751,6 +802,9 @@ int main(int argc, char** argv)
     ps3_sample_register_thread(1);
     bleach_critical_thread();
     int rc = ppu_run(entry, STACK_TOP);
+#ifdef _WIN32
+    finish_native_render();
+#endif
     printf("\n[boot] ppu_run returned %d (entry function unwound)\n", rc);
 
     /* A title that called sys_process_exit never reaches this line: that path

@@ -29,6 +29,9 @@
 static rsx_live_pixel_constants_fn g_pixel_constants_filter;
 void rsx_live_draw_set_pixel_constants_filter(rsx_live_pixel_constants_fn callback)
 { g_pixel_constants_filter = callback; }
+static rsx_live_pixel_shader_fn g_title_pixel_shader;
+void rsx_live_draw_set_pixel_shader(rsx_live_pixel_shader_fn callback)
+{ g_title_pixel_shader = callback; }
 
 static rsx_live_source_watch_fn g_source_watch;
 void rsx_live_draw_set_source_watch(rsx_live_source_watch_fn callback)
@@ -323,6 +326,7 @@ typedef struct {
     u32 fragment_textures, vertex_textures;
     u64 program; /* immutable fragment-program structure for native policies */
     int position_block; /* c[n..n+3] that ATTR0 is multiplied by, -2 libfont, or -1 (ld_vp_position_block) */
+    int sprite_bounds;  /* PSConstants includes the sampled sprite's UV limits */
 } ld_shader_resources;
 typedef struct {
     u64 key;
@@ -6123,6 +6127,19 @@ static ID3D12PipelineState* get_pso(
     if (fi > 0 && rsx_resolution_fragment(ps_hlsl, sizeof(ps_hlsl), target_domain) < 0)
         fi = -1;
     if (fi > 0 && flat_shading) ld_fp_flat_inputs(ps_hlsl, sizeof(ps_hlsl));
+    /* Bleach's orthographic menu sprite program passes ATTR8.xy directly
+     * to TEXCOORD0. At 720p a 1:1 tile samples its texel centres. At higher
+     * resolutions the outer samples interpolate across the atlas cut. */
+    int sprite_bounds = 0;
+    if (fi > 0 && vp_hash == UINT64_C(0xa9fe17c5581e87c3) && target_domain.scale > 1 &&
+        ld_fp_constants_buffered() && sampled_units == 1 && !cube_mask && !unnorm_mask &&
+        !shadow_mask && strstr(ps_hlsl,"rsx_tex[0].Sample(rsx_samp[0], ((input.tc0).xyzw).xy)")) {
+        if (ld_hlsl_insert_after(ps_hlsl,sizeof(ps_hlsl),"float4 fp_alpha;",
+                                 "\n    float4 sprite_uv_bounds;"))
+            sprite_bounds = ld_hlsl_insert_after(ps_hlsl,sizeof(ps_hlsl),
+                "float4 main(PSInput input) : SV_TARGET {",
+                "\n    if (sprite_uv_bounds.z > 0) input.tc0.xy = clamp(input.tc0.xy, sprite_uv_bounds.xy, sprite_uv_bounds.zw);");
+    }
     if (fi > 0 && rs.logic_enable && !rs.rt_fp16 &&
         ld_fp_logic_export(ps_hlsl, sizeof(ps_hlsl)) < 0)
         fi = -1;
@@ -6142,10 +6159,20 @@ static ID3D12PipelineState* get_pso(
         snprintf(fn, sizeof fn, "%s/pipeline_%016llx.fp.bin", hd, (unsigned long long)key);
         f = fopen(fn, "wb"); if (f) { fwrite(fp_uc, 1, fp_size, f); fclose(f); }
       } }
+    u64 program = rsx_fp_structural_hash(fp_uc,fp_size,1469598103934665603ull);
     if (vi > 0 && fi > 0 && (packed_payload!=2 ||
-        rsx_vertex_pull_wrap(vs_hlsl,sizeof(vs_hlsl),masked_layout?masked_layout->mask:0xffffu)))
-        pso = build_pso(
-            vs_hlsl, ps_hlsl, &rs, masked_layout, packed_payload);
+        rsx_vertex_pull_wrap(vs_hlsl,sizeof(vs_hlsl),masked_layout?masked_layout->mask:0xffffu))) {
+        const char* replacement = NULL;
+        if (g_title_pixel_shader && ld_fp_constants_buffered() && rs.rt_count==1 &&
+            !rs.alpha_test_enable && !rs.logic_enable && !unnorm_mask && !cube_mask && !shadow_mask)
+            replacement = g_title_pixel_shader(program,target_domain.scale,decompiled_constant_count);
+        if (replacement) {
+            pso = build_pso(vs_hlsl,replacement,&rs,masked_layout,packed_payload);
+            fprintf(stderr,"[native-graphics] program=%016llx shader=%s\n",
+                    (unsigned long long)program,pso ? "native" : "fallback");
+        }
+        if (!pso) pso = build_pso(vs_hlsl,ps_hlsl,&rs,masked_layout,packed_payload);
+    }
 
     g.psos[g.n_psos].key = key;
     g.psos[g.n_psos].pso = pso;
@@ -6153,7 +6180,8 @@ static ID3D12PipelineState* get_pso(
      * decoder, and texture instructions in conditional paths remain live. */
     g_ld_current_pso.resources.fragment_textures = rsx_fp_texture_units(fp_uc, fp_size);
     g_ld_current_pso.resources.vertex_textures = txl_mask & vtex_mask;
-    g_ld_current_pso.resources.program = rsx_fp_structural_hash(fp_uc,fp_size,1469598103934665603ull);
+    g_ld_current_pso.resources.program = program;
+    g_ld_current_pso.resources.sprite_bounds = sprite_bounds;
     g_ld_current_pso.resources.position_block = vi > 0 ? ld_vp_position_block(vs_hlsl) : -1;
     g.psos[g.n_psos].resources = g_ld_current_pso.resources;
     g.pso_index[bucket] = g.n_psos + 1u;
@@ -6174,7 +6202,7 @@ static int ld_upload_pixel_constants(u32* out_offset)
      * constants so fp_alpha retains a valid 16-byte slot. */
     const u32 value_slots =
         g.fp_constants.count ? g.fp_constants.count : 1u;
-    const u32 data_bytes = (value_slots + 1u) * 16u;
+    const u32 data_bytes = (value_slots + 1u + (u32)g_ld_current_pso.resources.sprite_bounds) * 16u;
     u32 offset = 0;
     u32 allocation_bytes = 0;
     int plan = rsx_fp_constant_ring_plan(
@@ -6713,6 +6741,38 @@ static const float* dc_vertex_attr(
             (u32)slot * 16u);
     memcpy(fallback, dc.fetch_plan.attr[attr].default_value, 16);
     return fallback;
+}
+
+/* A sprite can be packed sideways or mirrored. Accept exactly the four
+ * corners of a texel-aligned source rectangle. Leave scrolling/repeating
+ * coordinates and other meshes alone. A zeroed constant disables clamping. */
+static void ld_sprite_uv_bounds(const rsx_dsp_texture* t, float* bounds)
+{
+    if (dc.n_verts != 4 || !t->width || !t->height) return;
+    float u[4], v[4];
+    int left = (int)t->width, right = 0, top = (int)t->height, bottom = 0;
+    for (int i = 0; i < 4; ++i) {
+        float fallback[4];
+        const float* uv = dc_vertex_attr(i, 8, fallback);
+        if (!(uv[0] >= 0 && uv[0] <= 1 && uv[1] >= 0 && uv[1] <= 1)) return;
+        float x = uv[0] * t->width, y = uv[1] * t->height;
+        int ix = (int)(x + .5f), iy = (int)(y + .5f);
+        if (fabsf(x - ix) > 0.001f || fabsf(y - iy) > 0.001f) return;
+        u[i] = ix; v[i] = iy;
+        if (ix < left) left = ix;
+        if (ix > right) right = ix;
+        if (iy < top) top = iy;
+        if (iy > bottom) bottom = iy;
+    }
+    if (left == right || top == bottom) return;
+    unsigned corners = 0;
+    for (int i = 0; i < 4; ++i) {
+        if ((u[i] != left && u[i] != right) || (v[i] != top && v[i] != bottom)) return;
+        corners |= 1u << ((u[i] == right) + 2 * (v[i] == bottom));
+    }
+    if (corners != 15) return;
+    bounds[0] = (left + .5f) / t->width; bounds[2] = (right - .5f) / t->width;
+    bounds[1] = (top + .5f) / t->height; bounds[3] = (bottom - .5f) / t->height;
 }
 
 /* Diagnostic-only counterpart to dc_vertex_attr().  Compact rendering omits
@@ -9598,6 +9658,12 @@ static void sink_end_geometry_impl(void* user, const rsx_dispatch* r,const rsx_g
     }
     /* A game texture's identity across runs: its content hash (texcache_t). */
     const u64 aspect_tex = tex_unit < 0 ? 0 : g.textures[slots[tex_unit] - SRV_TEXTURE_BASE].content_hash;
+    if (g_ld_current_pso.resources.sprite_bounds && tex_unit == 0 && !n_surf_used &&
+        !n_zdepth_used && !g.textures[slots[0] - SRV_TEXTURE_BASE].prompt_atlas) {
+        const u32 value_slots = g.fp_constants.count ? g.fp_constants.count : 1u;
+        float* bounds = (float*)(g.frame->ps_cb_mapped + ps_cb_offset + (value_slots + 1u) * 16u);
+        ld_sprite_uv_bounds(&g_ld_draw_textures[0], bounds);
+    }
     ld_aspect_map aspect;
     const int opaque = !(rsx_dsp_reg(&g.rsx, M_BLEND_ENABLE) & 1u);
     g_ld_aspect_measured = 0;

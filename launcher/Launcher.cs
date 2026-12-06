@@ -213,10 +213,10 @@ class JanelaLauncher : Form
     Image fundo;
     Bitmap fundoComposto;
     Rectangle areaDoFundo;
-    Grupo resolucao, fps, tela, vsync, idioma, proporcao;
+    Grupo resolucao, fps, tela, vsync, idioma, proporcao, profundidade;
     ComboBox texto;
     string TextoSelecionado { get { return ((Traducao.Idioma)texto.SelectedItem).Codigo; } }
-    Label rotuloJogo, rResolucao, rFps, rTela, rVsync, rJogo, rTexto, rProporcao;
+    Label rotuloJogo, rResolucao, rFps, rTela, rVsync, rJogo, rTexto, rProporcao, rProfundidade;
     Opcao trocar;
     BotaoControles controles;
     Func<string> estado = () => "";   // the game line, rebuilt when the language changes
@@ -270,6 +270,7 @@ class JanelaLauncher : Form
     {
         cfg["resolucao"] = resolucao.Valor; cfg["fps"] = fps.Valor; cfg["tela"] = tela.Valor; cfg["vsync"] = vsync.Valor; cfg["idioma"] = L.Idioma;
         cfg["proporcao"] = proporcao.Valor;
+        cfg["dof"] = profundidade.Valor;
         if (texto.Items.Count>1) cfg["texto"] = TextoSelecionado;
         if (raizJogo != null) cfg["jogo"] = raizJogo;
         cfg.Salvar();
@@ -295,6 +296,9 @@ class JanelaLauncher : Form
         rVsync = Rotulo(ajustes);
         vsync = new Grupo(ajustes, 0, 0, 52, "", "on", "", "off");
         vsync.Valor = Execucao.VSync(cfg["vsync"]);
+        rProfundidade = Rotulo(ajustes);
+        profundidade = new Grupo(ajustes, 0, 0, 52, "", "on", "", "off");
+        profundidade.Valor = cfg["dof"] == "off" ? "off" : "on";
         resolucao.Valor = cfg.Ou("resolucao", "4K"); fps.Valor = cfg.Ou("fps", "60"); tela.Valor = Execucao.Tela(cfg["tela"]);
         if (resolucao.Valor == null) resolucao.Valor = "4K";
         if (fps.Valor == null) fps.Valor = "60";
@@ -405,6 +409,7 @@ class JanelaLauncher : Form
             rResolucao.Text = L.T("resolucao"); rFps.Text = L.T("fps"); rTela.Text = L.T("modo_tela"); rJogo.Text = L.T("jogo"); rTexto.Text = L.T("texto_jogo");
             tela.Opcoes[0].Text = L.T("sem_borda"); tela.Opcoes[1].Text = L.T("janela");
             rVsync.Text = L.T("vsync"); vsync.Opcoes[0].Text = L.T("sim"); vsync.Opcoes[1].Text = L.T("nao");
+            rProfundidade.Text = L.T("dof"); profundidade.Opcoes[0].Text = L.T("sim"); profundidade.Opcoes[1].Text = L.T("nao");
             rProporcao.Text = L.T("proporcao"); proporcao.Opcoes[0].Text = L.T("auto");
             trocar.Text = L.T("escolher_jogo"); jogar.Text = L.T("jogar");
             controles.Text = L.T("controles");
@@ -458,8 +463,8 @@ class JanelaLauncher : Form
             jogar.SetBounds(w-margem-acao,meio-Dip(23),acao,Dip(46));
             trocar.SetBounds(jogar.Left-Dip(18)-pasta,meio-botao/2,pasta,botao);
 
-            Label[] legendas={rResolucao,rFps,rTela,rVsync,rProporcao,rTexto};
-            Grupo[] grupos={resolucao,fps,tela,vsync,proporcao};
+            Label[] legendas={rResolucao,rFps,rTela,rVsync,rProporcao,rProfundidade,rTexto};
+            Grupo[] grupos={resolucao,fps,tela,vsync,proporcao,profundidade};
             var linhas=new List<int>();
             int larguraMinima=0, alturaLegenda=0;
             using (var g=CreateGraphics()) {
@@ -486,7 +491,7 @@ class JanelaLauncher : Form
                 Math.Min(Dip(374),w*35/100));
             ajustes.SetBounds(0,fimCabecalho,painel,Math.Max(1,inicioRodape-fimCabecalho));
             int interno=Dip(6), bloco=alturaLegenda+interno+botao;
-            int intervalo=Math.Max(Dip(13),Math.Min(Dip(29),(ajustes.Height-linhas.Count*bloco)/(linhas.Count+1)));
+            int intervalo=Math.Max(Dip(9),Math.Min(Dip(29),(ajustes.Height-linhas.Count*bloco)/(linhas.Count+1)));
             int conteudo=linhas.Count*(bloco+intervalo)+intervalo;
             ajustes.AutoScrollMinSize=new Size(0,conteudo);
             int coluna=painel-2*margem-(conteudo>ajustes.Height ? SystemInformation.VerticalScrollBarWidth : 0);
@@ -661,6 +666,13 @@ class JanelaLauncher : Form
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
+            string hash = Dump.HashEbootDivergente(Path.Combine(raiz, "PS3_GAME", "USRDIR", "EBOOT.BIN"));
+            if (!Dump.SelecionarRevisao(hash))
+            {
+                Estado(() => L.T("eboot_reinstalar"), Color.FromArgb(255, 200, 120));
+                if (avisar) AvisoLauncher.Mostrar(this, L.T("eboot_reinstalar"), Text);
+                return false;
+            }
             raizJogo = dump.Origem;
             RecursosControle.Carregar(raiz);
             bool primeiraFonte=!fonteAplicada && RecursosControle.FonteDisponivel;
@@ -676,8 +688,8 @@ class JanelaLauncher : Form
                 elfPronto = erro == null;
             }
             bool pronto = elfPronto;
-            Estado(() => dump.Origem + (pronto ? "   ✓ BLUS30769" : L.T("falta_eboot")),
-                   elfPronto ? Color.FromArgb(150, 225, 160) : Color.FromArgb(255, 200, 120));
+            Estado(() => dump.Origem + (!pronto ? L.T("falta_eboot") : hash == null ? "   ✓ BLUS30769" : "   ⚠ " + L.T("eboot_experimental")),
+                   elfPronto && hash == null ? Color.FromArgb(150, 225, 160) : Color.FromArgb(255, 200, 120));
             return elfPronto;
         }
         finally { dump.Fechar(); }
@@ -796,6 +808,7 @@ static class Programa
         try
         {
             if (raiz == null || !Dump.EhBleach(raiz)) return -2;
+            if (!Dump.SelecionarRevisao(Dump.HashEbootDivergente(Path.Combine(raiz, "PS3_GAME", "USRDIR", "EBOOT.BIN")))) return -2;
             if (!Dump.ElfPronto())
             {
                 string erro = Dump.Decifrar(raiz);

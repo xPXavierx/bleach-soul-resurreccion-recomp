@@ -502,7 +502,7 @@ static LRESULT CALLBACK d3d12_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_CLOSE:
         s_d3d.window_closed = 1;
-        DestroyWindow(hwnd);
+        ShowWindow(hwnd, SW_HIDE);
         return 0;
     case WM_DESTROY:
         PostQuitMessage(0);

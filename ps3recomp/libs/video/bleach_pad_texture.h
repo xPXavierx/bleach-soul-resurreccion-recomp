@@ -38,7 +38,7 @@ static ID3D12Resource* ld_prompt_texture(ID3D12Resource* original, const rsx_dsp
                                         int atlas, int family, u32 remap)
 {
     const prompt_sheet* sheet = &prompt_sheets[atlas];
-    const int raw = atlas == PROMPT_COMMON;
+    const int raw = prompt_is_argb(atlas);
     if (t->dimension != 2 || t->cubemap || t->mipmaps > 1 ||
         t->width != (u32)sheet->width ||
         (size_t)t->width * t->height * (raw ? 4u : 1u) != sheet->bytes)

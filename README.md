@@ -60,6 +60,8 @@ download everything again.
 
 The verified US disc reports `VERSION 01.02` and `APP_VER 01.00` in `PARAM.SFO`. Setup checks the contents of `PS3_GAME/USRDIR/EBOOT.BIN`. If you see a version error, run `Get-FileHash -Algorithm SHA256 -LiteralPath '.\PS3_GAME\USRDIR\EBOOT.BIN'` in PowerShell from the dump root or the mounted disc. The expected SHA-256 is `bad22f5ef94f516235240efba9d8ba39ac5b0f025d734fe807dc973ccaec67fd`. To report a mismatch, include your hash and the exact error message.
 
+For a different executable from a BLUS30769 disc, the updated setup displays its hash and asks whether to try an experimental installation. It checks the patches against that executable and stores a successful build separately. Compatibility depends on the revision.
+
 #### Why does RPCS3 come with it?
 
 [RPCS3](https://rpcs3.net) is the open-source PS3 emulator (GPL v2). The setup uses its program for only two
@@ -67,6 +69,8 @@ things: **decrypting your disc's EBOOT** and **reading Sony's firmware file**. T
 it runs as a native Windows program.
 
 ### Playing
+
+**Depth of field** is on by default. At resolutions above 720p, the updated renderer smooths the cinematic blur across scenery edges. The launcher also lets you turn it off.
 
 Open the **Bleach Soul Resurrección** shortcut. In the launcher pick the resolution, FPS, display mode, V-Sync, aspect
 ratio and the game text language, then click **Play**. The launcher remembers your dump; an `.iso` is mounted by Windows
@@ -178,6 +182,8 @@ atualização não baixa tudo de novo.
 
 O disco americano verificado informa `VERSION 01.02` e `APP_VER 01.00` no `PARAM.SFO`. O instalador confere o conteúdo de `PS3_GAME/USRDIR/EBOOT.BIN`. Se aparecer um erro de versão, abra o PowerShell na raiz do dump ou do disco montado e execute `Get-FileHash -Algorithm SHA256 -LiteralPath '.\PS3_GAME\USRDIR\EBOOT.BIN'`. O SHA-256 esperado é `bad22f5ef94f516235240efba9d8ba39ac5b0f025d734fe807dc973ccaec67fd`. Para relatar uma divergência, informe o hash obtido e a mensagem de erro exata.
 
+Para um executável diferente em um disco BLUS30769, o instalador atualizado mostra o hash e pergunta se você quer tentar uma instalação experimental. Ele verifica os patches nesse executável e guarda a compilação em separado quando ela é bem-sucedida. A compatibilidade depende da revisão.
+
 #### Por que o RPCS3 vem junto?
 
 O [RPCS3](https://rpcs3.net) é o emulador de PS3 de código aberto (GPL v2). O setup usa o programa dele só para
@@ -185,6 +191,8 @@ duas coisas: **decifrar o EBOOT do seu disco** e **ler o arquivo de firmware da 
 RPCS3; ele roda como um programa nativo do Windows.
 
 ### Como jogar
+
+A **profundidade de campo** vem ligada. Em resoluções acima de 720p, o renderizador atualizado suaviza o desfoque nas bordas do cenário durante as cenas. Você também pode desligar o efeito no launcher.
 
 Abra o atalho **Bleach Soul Resurrección**. No launcher escolha resolução, FPS, modo de tela, V-Sync, proporção e o idioma do
 texto do jogo, e clique em **Jogar**. O launcher lembra o seu dump; se ele for um `.iso`, o Windows o monta sozinho
