@@ -3,7 +3,7 @@
 See docs/installer-verification.md. This builds the installer, not the game:
 the player supplies the EBOOT and firmware on their own computer.
 """
-import argparse, hashlib, json, os, platform, shutil, struct, subprocess, sys, zipfile, zlib
+import argparse, hashlib, json, os, platform, re, shutil, struct, subprocess, sys, zipfile, zlib
 from pathlib import Path
 
 aqui = Path(__file__).resolve().parent          # launcher/
@@ -74,7 +74,7 @@ def montar(rpcs3, ffmpeg, saida, obra):
     if obra.exists(): raise SystemExit('Use a new build directory: ' + str(obra))
     stage = obra / 'stage-setup'
     stage.mkdir(parents=True)
-    compilar_cs(stage / 'Bleach Launcher.exe', ['Launcher.cs', 'Nucleo.cs', 'Visual.cs', 'Idiomas.cs', 'Traducao.cs'], [])
+    compilar_cs(stage / 'Bleach Launcher.exe', ['Launcher.cs', 'Nucleo.cs', 'Visual.cs', 'Idiomas.cs', 'Traducao.cs', 'Controles.cs', 'VisualControles.cs'], ['/resource:previa-botoes.png,previa-botoes.png'])
     stub = obra / 'Instalador-setup.exe'
     compilar_cs(stub, ['Instalador.cs', 'Compilacao.cs', 'Nucleo.cs', 'Visual.cs', 'Idiomas.cs'],
                 ['/win32manifest:instalador.manifest'])
@@ -83,9 +83,13 @@ def montar(rpcs3, ffmpeg, saida, obra):
     for f in rpcs3.iterdir():
         if f.is_file() and f.suffix.lower() in ('.exe', '.dll'): copiar(f, stage / 'rpcs3' / f.name)
     shutil.copytree(rpcs3 / 'qt6', stage / 'rpcs3' / 'qt6')
+    traducoes = raiz / 'traducao'
     for idioma in ('pt', 'fr', 'es'):
-        f = raiz / 'traducao' / (idioma + '.json')
-        copiar(f, stage / 'traducao' / f.name)
+        if not (traducoes / (idioma + '.json')).is_file():
+            raise FileNotFoundError(traducoes / (idioma + '.json'))
+    for f in sorted(traducoes.glob('*.json')):
+        if re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*', f.stem):
+            copiar(f, stage / 'traducao' / f.name)
     kit(stage / 'fonte')
     lic = stage / 'licencas'
     copiar(ffmpeg / 'LICENSE', lic / 'ffmpeg-LICENSE.txt')

@@ -12,9 +12,74 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
+
+// Brand the installed launcher from its owner's disc. The setup executable
+// keeps its project icon. Shortcuts already use icon 0 of the installed EXE.
+static class IconeLauncher
+{
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr BeginUpdateResource(string file,bool replaceAll);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool UpdateResource(IntPtr handle,IntPtr type,IntPtr name,ushort language,byte[] data,uint size);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool EndUpdateResource(IntPtr handle,bool discard);
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode)]
+    static extern void SHChangeNotify(int evento,uint flags,string path,IntPtr unused);
+
+    static void Gravar(IntPtr h,int tipo,int id,byte[] dados)
+    {
+        if (!UpdateResource(h,new IntPtr(tipo),new IntPtr(id),0,dados,(uint)dados.Length))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    public static void Aplicar(string destino,string raiz)
+    {
+        string pic=Path.Combine(raiz,"PS3_GAME","PIC1.PNG");
+        if (!File.Exists(pic)) return;
+        string exe=Path.Combine(destino,"Bleach Launcher.exe");
+        string tmp=Path.Combine(destino,"icone-"+Guid.NewGuid().ToString("N")+".tmp");
+        try {
+            using (var arte=Image.FromFile(pic))
+            using (var grupo=new MemoryStream())
+            using (var tabela=new BinaryWriter(grupo)) {
+                File.Copy(exe,tmp);
+                IntPtr h=BeginUpdateResource(tmp,false);
+                if (h==IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                bool pronto=false;
+                try {
+                    int[] tamanhos={16,24,32,48,64,128,256};
+                    tabela.Write((ushort)0); tabela.Write((ushort)1); tabela.Write((ushort)tamanhos.Length);
+                    for (int i=0;i<tamanhos.Length;i++) {
+                        int n=tamanhos[i], id=i+2;
+                        byte[] png;
+                        using (var bmp=Arte.RostoIchigo(arte,n))
+                        using (var stream=new MemoryStream()) {
+                            bmp.Save(stream,ImageFormat.Png);
+                            png=stream.ToArray();
+                        }
+                        Gravar(h,3,id,png);  // RT_ICON
+                        tabela.Write((byte)(n%256)); tabela.Write((byte)(n%256));
+                        tabela.Write((ushort)0); tabela.Write((ushort)1); tabela.Write((ushort)32);
+                        tabela.Write((uint)png.Length); tabela.Write((ushort)id);
+                    }
+                    // /win32icon in csc generates the neutral application icon group 32512.
+                    Gravar(h,14,32512,grupo.ToArray());
+                    pronto=true;
+                } finally {
+                    if (!EndUpdateResource(h,!pronto) && pronto)
+                        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                }
+            }
+            File.Replace(tmp,exe,null);
+            SHChangeNotify(0x2000,5,exe,IntPtr.Zero); // update this one Explorer item
+        } finally { if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+}
 
 static class Pacote
 {
@@ -190,6 +255,9 @@ static class Operacoes
             if (raizJogo == null || !File.Exists(Path.Combine(raizJogo, "PS3_GAME", "USRDIR", "EBOOT.BIN")))
                 throw new Exception(dump.Iso ? L.T("iso_falhou") : L.T("sem_eboot"));
             if (!Dump.EhBleach(raizJogo)) throw new Exception(L.T("nao_bleach"));
+            // An unreadable optional illustration must not prevent installation.
+            try { IconeLauncher.Aplicar(destino,raizJogo); }
+            catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
             if (!Dump.ElfPronto())
             {
                 string erro = Dump.Decifrar(raizJogo);
@@ -324,7 +392,8 @@ class JanelaInstalador : Form
     // page 1
     Label rPasta, rJogo, rFirmware, estadoJogo, estadoFirmware, info;
     TextBox pasta, jogo;
-    Opcao procurar, escolherJogo;
+    Opcao procurar, escolherJogo, detalhesEboot;
+    string hashDivergente;
     CheckBox desktop, menu;
     bool jogoValido;
     // page 2
@@ -444,6 +513,11 @@ class JanelaInstalador : Form
         escolherJogo = Botao(1, 510, 339, 110, "j");
         escolherJogo.Click += delegate { EscolherJogo(); };
         estadoJogo = Paragrafo(1, 32, 372, 600, 20, 8.5f, Tema.TextoApagado);
+        detalhesEboot = Botao(1, 644, 365, 150, "hash");
+        detalhesEboot.Click += delegate {
+            if (hashDivergente != null) MessageBox.Show(this, Dump.DetalhesEboot(hashDivergente),
+                "EBOOT.BIN", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
 
         rFirmware = Texto(1, "", 32, 400, 8.5f, true, Tema.VermelhoClaro);
         firmware = new Grupo(this, 32, 420, 200, "", "sony", "", "arquivo");
@@ -519,6 +593,9 @@ class JanelaInstalador : Form
         if (pagina == 0) Verificar(false);
         rPasta.Text = L.T("pasta_instalacao"); procurar.Text = L.T("procurar");
         rJogo.Text = L.T("seu_jogo"); escolherJogo.Text = L.T("escolher");
+        detalhesEboot.Text = "SHA-256…";
+        detalhesEboot.Visible = pagina == 1 && hashDivergente != null;
+        if (hashDivergente != null) estadoJogo.Text = "✗ " + L.T("eboot_versao");
         rFirmware.Text = L.T("firmware_ps3"); firmware.Opcoes[0].Text = L.T("fw_baixar"); firmware.Opcoes[1].Text = L.T("fw_arquivo");
         desktop.Text = L.T("atalho_desktop"); menu.Text = L.T("atalho_menu"); voltar.Text = L.T("voltar");
         if (pagina == 1) { MostrarEspaco(); MostrarFirmware(); }
@@ -617,6 +694,7 @@ class JanelaInstalador : Form
     void ValidarJogo(string escolhida)
     {
         jogoValido = false; escolhas.Jogo = null;
+        hashDivergente = null;
         string origem = Dump.EhIso(escolhida) ? escolhida : (Dump.AcharRaiz(escolhida) ?? escolhida);
         jogo.Text = origem;
         var dump = new Dump(origem);
@@ -628,7 +706,7 @@ class JanelaInstalador : Form
             string bin = raiz == null ? null : Path.Combine(raiz, "PS3_GAME", "USRDIR", "EBOOT.BIN");
             if (raiz == null || !File.Exists(bin)) erro = dump.Iso && raiz == null ? L.T("iso_falhou") : L.T("sem_eboot");
             else if (!Dump.EhBleach(raiz)) erro = L.T("nao_bleach");
-            else if (Util.Sha256(bin) != Dump.ShaEbootBin) erro = L.T("eboot_versao");
+            else if ((hashDivergente = Dump.HashEbootDivergente(bin)) != null) erro = L.T("eboot_versao");
             else if (Arte.GuardarDoDump(raiz)) { fundo = Arte.Fundo(); Invalidate(); }
         }
         catch (Exception ex) { erro = ex.Message; }
@@ -637,6 +715,7 @@ class JanelaInstalador : Form
         if (jogoValido) escolhas.Jogo = origem;
         estadoJogo.Text = jogoValido ? "✓ BLUS30769" : "✗ " + erro;
         estadoJogo.ForeColor = jogoValido ? Ok : Ruim;
+        detalhesEboot.Visible = pagina == 1 && hashDivergente != null;
         AtualizarBotao();
     }
 

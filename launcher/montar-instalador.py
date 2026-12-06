@@ -10,7 +10,7 @@ Payload (zip appended to Instalador.exe):
 Before packing, the hand edits are recorded again from this machine's lift (gerar_edicoes.py) and
 checked: a full generation from the local EBOOT must give exactly the sources in bleach-recomp.
 Usage: python montar-instalador.py"""
-import hashlib, os, shutil, struct, subprocess, sys, tempfile, zipfile
+import hashlib, os, re, shutil, struct, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bleach-recomp'))
 from gerar_edicoes import canonico   # the UTF-8 form construir.py generates
@@ -91,7 +91,7 @@ def montar():
     stage = work / 'bleach-install' / 'stage-setup'
     if stage.exists(): shutil.rmtree(stage)
     stage.mkdir(parents=True)
-    compilar_cs(stage / 'Bleach Launcher.exe', ['Launcher.cs', 'Nucleo.cs', 'Visual.cs', 'Idiomas.cs', 'Traducao.cs'], [])
+    compilar_cs(stage / 'Bleach Launcher.exe', ['Launcher.cs', 'Nucleo.cs', 'Visual.cs', 'Idiomas.cs', 'Traducao.cs', 'Controles.cs', 'VisualControles.cs'], ['/resource:previa-botoes.png,previa-botoes.png'])
     stub = work / 'bleach-install' / 'Instalador-setup.exe'
     compilar_cs(stub, ['Instalador.cs', 'Compilacao.cs', 'Nucleo.cs', 'Visual.cs', 'Idiomas.cs'],
                 ['/win32manifest:instalador.manifest', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll'])
@@ -103,9 +103,10 @@ def montar():
     shutil.copytree(rpcs3 / 'qt6', stage / 'rpcs3' / 'qt6')
     # Game text translations: translated strings + hashes of the originals only (traduzir.py pacote);
     # the launcher rebuilds the game files from the player's own dump.
-    for idioma in ('pt', 'fr', 'es'):
-        if (traducao / (idioma + '.json')).exists():
-            copiar(traducao / (idioma + '.json'), stage / 'traducao' / (idioma + '.json'))
+    traducoes = traducao
+    for f in sorted(traducoes.glob('*.json')):
+        if re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*', f.stem):
+            copiar(f, stage / 'traducao' / f.name)
     kit(stage / 'fonte')
     lic = stage / 'licencas'
     copiar(ffmpeg / 'LICENSE', lic / 'ffmpeg-LICENSE.txt')

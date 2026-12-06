@@ -1,0 +1,109 @@
+Rejeicao antecipada de geometria rigida - 2026-12-05
+
+DECISAO
+Implementacao experimental concluida; nao ativar por padrao. A comparacao
+final nao demonstrou ganho consistente no tempo por quadro. O executavel
+normal, seus launchers, configuracoes e instalador nao foram substituidos.
+Base local: 4b55321. Nao houve publicacao no GitHub.
+
+IMPLEMENTACAO
+BLEACH_NATIVE_RIGID_CULL=1 habilita o caminho; ausente, fica desligado.
+Somente blocos com uma matriz, influencias rigidas exatas, sem blendshape,
+rota original 0x560/0x5110 modo 2 e destino de indices validado sao elegiveis.
+O volume engloba tambem os vertices de preenchimento SIMD. Apenas uma
+rejeicao conservadora por plano comum autoriza a saida antecipada.
+Casos numericos nao suportados, W inseguro e blocos que cruzam os limites
+continuam pelo caminho original; nao ha rejeicao aproximada por backface.
+
+O cache guarda os limites da geometria de origem; a matriz atual de cada
+instancia e aplicada a cada consulta. Influencias sao validadas novamente.
+Hash seleciona candidatos; comparacao integral dos bytes confirma reuso.
+256 entradas e limite de 4 MiB por worker; nao ha visibilidade temporal.
+
+A rejeicao ocorre apos preparar os descritores e antes de adquirir o cache
+residente/produzir pose, indices e projecao. Gera o descritor vazio e segue
+para o finalizador original 0x4DC, preservando publicacao, conclusao e retorno.
+Os dados intermediarios privados omitidos nao sao byte-identicos na LS;
+a validacao cobre o contrato de saida, nao uma igualdade de toda a LS.
+Relogio de simulacao e comandos da gameplay nao foram alterados.
+
+VALIDACAO SEM NOVAS EXECUCOES DESNECESSARIAS
+Teste unitario: invalidacao por posicoes/matriz/influencias, limite do volume,
+preenchimento SIMD, NaN e W inseguro: PASS.
+Replay de 16.727 registros completos existentes: zero divergencias em pose,
+projecao e selecao; 7.273 rejeicoes por volume, nenhuma rejeicao indevida.
+O arquivo de captura anterior tem cauda incompleta; somente registros com
+payload completo foram utilizados.
+Na execucao final, 160 comparacoes com o caminho original: zero divergencias
+no descritor completo de 416 bytes e no estado de retorno verificado.
+Capturas inspecionadas no inicio da fase e apos movimento: sem perda obvia
+de personagem/cenario. Nao equivalem a validacao de todos os episodios ou
+de todo efeito durante combate. Relogio de 60 Hz: zero ressincronizacoes.
+
+COMPARACAO FINAL - EPISODIO 10, 4K, VSYNC DESLIGADO
+Um processo; alternancia desligado/ligado a cada 240 apresentacoes.
+Janela de medicao: 65 a 106 segundos; excluidos 12 quadros em cada borda.
+Verificacao pesada ocorre antes da janela; tempos internos de cache sao
+coletados depois dela. Movimento/ataques programados apos a medicao.
+Cena: inicio da fase, personagem parado; camera e dialogos evoluem no tempo.
+Pares com numero de desenhos semelhante nao garantem estado identico.
+
+                              Desligado       Ligado
+Todos os 8 pares:
+  Quadros por modo             1.728          1.728
+  Tempo medio/quadro           9,250 ms       9,145 ms
+  FPS calculado                108,10         109,35
+  CPU agregada/quadro          71,370 ms      69,906 ms
+
+3 pares com diferenca de desenhos inferior a 1%:
+  Quadros por modo             648            648
+  Tempo medio/quadro           8,760 ms       9,089 ms
+  FPS calculado                114,16         110,02
+  CPU agregada/quadro          68,432 ms      69,854 ms
+
+CPU agregada e a soma dos tempos de todas as threads do processo, nao a
+duracao do quadro nem o tempo da thread critica. Nao somar essas metricas.
+No subconjunto, 2 de 3 pares melhoraram; mediana da economia 0,060 ms,
+mas um par piorou 1,172 ms e a media piorou 0,330 ms. Nao descartar esse
+par como ruido para anunciar ganho. A media geral economizou apenas
+0,105 ms (1,14%) e nao estabelece uma melhoria consistente desta mudanca.
+
+HISTORICO DAS TRES EXECUCOES
+1. Primeira implementacao: resultado inconsistente, CPU agregada maior.
+2. Instrumentacao A/B sem atomica compartilhada por job: regressao confirmada
+   no subconjunto comparavel (8,749 -> 9,153 ms/quadro).
+   O cache incluia a matriz na identidade: 57% de misses. Isso era um erro
+   desta implementacao. Capturas existentes mostraram 245 geometrias virando
+   2.054 combinacoes com matriz, comprometendo a reutilizacao.
+3. Cache corrigido para a geometria de origem, validado primeiro offline:
+   2.414.555 hits / 71.173 misses (97,14% de hits nas consultas elegiveis),
+   1.004.550 rejeicoes durante a execucao. Resultado final na tabela acima.
+   Melhora do cache nao foi suficiente para aprovar a otimizacao.
+
+A segunda execucao registrou acesso invalido no encerramento, apos o
+resumo final, apesar do codigo de saida 0; nao ocultar pelo returncode.
+Esse sintoma ja existia nos registros anteriores. Na terceira execucao
+nao foi registrado esse erro. Nenhuma correção de encerramento foi tentada.
+
+INTERPRETACAO E LIMITE DO GANHO PROJETADO
+A estimativa anterior de 0,712 ms/quadro representava custo potencialmente
+removivel mantendo preparacao/aquisicao. Nao media o custo do novo caminho
+nem assegurava reducao equivalente da cadeia critica. Era uma projecao,
+nao ganho garantido. Esta implementacao ainda percorre influencias e
+posicoes, calcula hash, confirma bytes e transforma/classifica volumes,
+inclusive de blocos visiveis. Esse trabalho tem custo real.
+Os resultados nao permitem atribuir toda a variacao a uma causa unica nem
+concluir que o conceito nunca funcionaria em outro ponto do pipeline.
+Permitem concluir que ESTA implementacao nao deve substituir a versao
+atual como melhoria de performance. Nenhuma quarta execucao foi feita.
+
+ARTEFATOS LOCAIS
+Na raiz do workspace: outputs/cpu-rigid-cull/.
+trial3/comparison.json: metricas e todos os pares, sem selecao posterior.
+trial3/presents.csv: apresentacoes e tempos de CPU do processo.
+trial3/run.stderr.log: verificacoes, contadores e relogio.
+trial3/preview.png e frames/: capturas revisadas.
+unit-result.txt, replay-result.txt: validacoes offline.
+build_trial.py, run_trial.py, analyze_trial.py: reproducao do experimento.
+O executavel de experimento alterna os modos automaticamente: nao usar
+como launcher normal nem distribuir como release.

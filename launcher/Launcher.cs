@@ -8,11 +8,75 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Forms;
+
+// The system file picker keeps the Windows shell theme. Launcher-owned
+// messages use GDI+ so the same private face is available in the keyboard guide.
+sealed class AvisoLauncher : Form
+{
+    public static DialogResult Mostrar(IWin32Window dono,string mensagem,string titulo,
+        MessageBoxButtons botoes=MessageBoxButtons.OK,MessageBoxIcon icone=MessageBoxIcon.None)
+    {
+        if (!RecursosControle.FonteDisponivel) return MessageBox.Show(dono,mensagem,titulo,botoes,icone);
+        using (var janela=new AvisoLauncher(dono,mensagem,titulo,botoes,icone))
+            return dono==null ? janela.ShowDialog() : janela.ShowDialog(dono);
+    }
+
+    AvisoLauncher(IWin32Window dono,string mensagem,string titulo,MessageBoxButtons botoes,MessageBoxIcon icone)
+    {
+        Text=titulo; BackColor=EstiloControle.Fundo; ForeColor=Tema.Texto;
+        Font=RecursosControle.Fonte(10,GraphicsUnit.Point);
+        AutoScaleMode=AutoScaleMode.None; FormBorderStyle=FormBorderStyle.FixedDialog;
+        StartPosition=dono==null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent;
+        ShowInTaskbar=false; MinimizeBox=false; MaximizeBox=false;
+        ShowIcon=icone!=MessageBoxIcon.None;
+        if (ShowIcon) Icon=icone==MessageBoxIcon.Error ? SystemIcons.Error :
+            icone==MessageBoxIcon.Warning ? SystemIcons.Warning : SystemIcons.Information;
+
+        float k=JanelaLauncher.K;
+        var area=(dono==null ? Screen.FromPoint(Cursor.Position) : Screen.FromHandle(dono.Handle)).WorkingArea;
+        int pad=(int)(18*k), largura=Math.Min((int)(535*k),area.Width-2*pad);
+        var leitura=new Panel { Dock=DockStyle.Fill,AutoScroll=true,Padding=new Padding(pad) };
+        var rotulo=new Label { Text=RecursosControle.ParaExibir(mensagem),UseMnemonic=false,UseCompatibleTextRendering=true,
+            AutoSize=true,MaximumSize=new Size(largura-2*pad-SystemInformation.VerticalScrollBarWidth,0),
+            Location=new Point(pad,pad),Margin=Padding.Empty };
+        leitura.Controls.Add(rotulo);
+        KeyPreview=true;
+        KeyDown+=delegate(object sender,KeyEventArgs e) {
+            if (e.Control && e.KeyCode==Keys.C) {
+                try { Clipboard.SetText(mensagem); } catch (System.Runtime.InteropServices.ExternalException) {}
+                e.SuppressKeyPress=true;
+            }
+        };
+        var rodape=new FlowLayoutPanel { Dock=DockStyle.Bottom,FlowDirection=FlowDirection.RightToLeft,
+            WrapContents=false,Height=(int)(52*k), Padding=new Padding(0,(int)(6*k),pad,0) };
+        Controls.Add(leitura); Controls.Add(rodape);
+        if (botoes==MessageBoxButtons.YesNoCancel) {
+            CancelButton=Adicionar(rodape,L.T("cancelar"),DialogResult.Cancel,k);
+            Adicionar(rodape,L.T("resposta_nao"),DialogResult.No,k);
+            AcceptButton=Adicionar(rodape,L.T("resposta_sim"),DialogResult.Yes,k);
+        } else {
+            var ok=Adicionar(rodape,"OK",DialogResult.OK,k);
+            AcceptButton=ok; CancelButton=ok;
+        }
+        int altura=rotulo.GetPreferredSize(new Size(rotulo.MaximumSize.Width,0)).Height;
+        ClientSize=new Size(largura,Math.Min(area.Height-3*pad,Math.Max((int)(125*k),altura+2*pad+rodape.Height)));
+    }
+    static Button Adicionar(Control pai,string texto,DialogResult resultado,float k)
+    {
+        var b=new Button { Text=texto,DialogResult=resultado,FlatStyle=FlatStyle.Flat,
+            BackColor=EstiloControle.Painel,ForeColor=Tema.Texto,UseCompatibleTextRendering=true,
+            Size=new Size((int)(86*k),(int)(32*k)),Margin=new Padding((int)(6*k),0,0,0) };
+        pai.Controls.Add(b);
+        return b;
+    }
+}
 
 // Small modal wait box: runs the work off the UI thread, keeps the window responsive.
 class Espera : Form
@@ -43,10 +107,103 @@ class Espera : Form
         BackColor = Color.FromArgb(14, 14, 18); ForeColor = Tema.Texto;
         ClientSize = new Size((int)(460 * JanelaLauncher.K), (int)(110 * JanelaLauncher.K));
         var l = new Label { Text = mensagem, AutoSize = false, Dock = DockStyle.Top, Height = (int)(64 * JanelaLauncher.K),
-                            TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 10f) };
+                            TextAlign = ContentAlignment.MiddleCenter, Font = Tema.Fonte(10f,"Segoe UI",FontStyle.Regular), UseCompatibleTextRendering=true };
         var b = new ProgressBar { Style = ProgressBarStyle.Marquee, Dock = DockStyle.Bottom, Height = (int)(18 * JanelaLauncher.K) };
         Controls.Add(l); Controls.Add(b);
         Padding = new Padding((int)(16 * JanelaLauncher.K));
+    }
+}
+
+// A command, rather than a setting in the language/graphics option groups.
+// Button keeps the native keyboard, focus and accessibility behaviour.
+sealed class BotaoControles : Button
+{
+    bool sobre;
+    public BotaoControles()
+    {
+        FlatStyle=FlatStyle.Flat;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor,true);
+        SetStyle(ControlStyles.Opaque,false);
+        BackColor=Color.Transparent; UseVisualStyleBackColor=false;
+        Cursor=Cursors.Hand; Font=new Font("Segoe UI",12f);
+        Size=new Size(166,37);
+    }
+
+    // The angled frame is also the native button's window region. Windows
+    // leaves its four outside corners to the wallpaper even on focus/hover.
+    PointF[] Contorno(float k)
+    {
+        return new[]{new PointF(8*k,1*k),new PointF(Width-k,k),
+            new PointF(Width-9*k,Height-k),new PointF(k,Height-k)};
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (Width<12 || Height<4) return;
+        using (var path=new GraphicsPath()) {
+            path.AddPolygon(Contorno(JanelaLauncher.K));
+            Region=new Region(path);
+        }
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); sobre=true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); sobre=false; Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+        float k=g.DpiX/96f, w=Width, h=Height, meio=h/2;
+        if (w<2 || h<2) return;
+        var contorno=Contorno(k);
+        bool ativo=sobre || (Focused && ShowFocusCues);
+        using (var fundo=new LinearGradientBrush(ClientRectangle,
+            ativo ? Color.FromArgb(222,79,146,166) : Color.FromArgb(173,78,142,162),
+            Color.FromArgb(73,77,135,154),0f))
+        using (var borda=new Pen(ativo ? Color.FromArgb(226,242,245) : Color.FromArgb(135,193,210),k)) {
+            g.FillPolygon(fundo,contorno); g.DrawPolygon(borda,contorno);
+        }
+        // The four face buttons form the same diamond used in the layout picker.
+        float x=24*k, r=2.4f*k, passo=5.2f*k;
+        using (var aro=new Pen(Color.FromArgb(228,241,245),k))
+        using (var ouro=new SolidBrush(Color.FromArgb(247,202,72))) {
+            g.DrawEllipse(aro,x-r,meio-passo-r,2*r,2*r);
+            g.DrawEllipse(aro,x-r-passo,meio-r,2*r,2*r);
+            g.DrawEllipse(aro,x-r+passo,meio-r,2*r,2*r);
+            g.FillEllipse(ouro,x-r,meio+passo-r,2*r,2*r);
+        }
+        Tema.TextoCentralizado(g,Text,Font,new RectangleF(38*k,0,w-51*k,h),Color.WhiteSmoke);
+        if (Focused && ShowFocusCues)
+            ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-(int)(10*k),-(int)(4*k)),Color.White,Color.Black);
+    }
+}
+
+// Keep the native list, scrolling, keyboard and accessibility. Only the
+// closed field's arrow and edge use the launcher's palette.
+sealed class ListaDeTexto : ComboBox
+{
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_PAINT=0x0f, WM_PRINT=0x317, WM_PRINTCLIENT=0x318;
+        int msg=m.Msg; IntPtr dc=m.WParam;
+        base.WndProc(ref m);
+        if (msg!=WM_PAINT && msg!=WM_PRINT && msg!=WM_PRINTCLIENT) return;
+        if (!IsHandleCreated || Width<4 || Height<4 || (msg!=WM_PAINT && dc==IntPtr.Zero)) return;
+        using (var g=msg==WM_PAINT ? CreateGraphics() : Graphics.FromHdc(dc)) {
+            float k=g.DpiX/96f;
+            int largura=Math.Min(Width,SystemInformation.VerticalScrollBarWidth+(int)(3*k));
+            int x=Width-largura;
+            using (var tinta=new SolidBrush(BackColor)) g.FillRectangle(tinta,x,0,largura,Height);
+            using (var borda=new Pen(Color.FromArgb(112,155,170),k))
+                g.DrawRectangle(borda,k/2,k/2,Width-k,Height-k);
+            float cx=x+largura/2f, cy=Height/2f;
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using (var seta=new Pen(Color.FromArgb(187,229,240),1.5f*k))
+                g.DrawLines(seta,new[]{new PointF(cx-4*k,cy-2*k),new PointF(cx,cy+2*k),new PointF(cx+4*k,cy-2*k)});
+        }
     }
 }
 
@@ -54,14 +211,23 @@ class JanelaLauncher : Form
 {
     readonly Opcoes cfg;
     Image fundo;
-    Grupo resolucao, fps, tela, vsync, idioma, texto, proporcao;
+    Bitmap fundoComposto;
+    Rectangle areaDoFundo;
+    Grupo resolucao, fps, tela, vsync, idioma, proporcao;
+    ComboBox texto;
+    string TextoSelecionado { get { return ((Traducao.Idioma)texto.SelectedItem).Codigo; } }
     Label rotuloJogo, rResolucao, rFps, rTela, rVsync, rJogo, rTexto, rProporcao;
     Opcao trocar;
+    BotaoControles controles;
     Func<string> estado = () => "";   // the game line, rebuilt when the language changes
     BotaoJogar jogar;
     string raizJogo;   // the chosen dump: an .iso or a folder root
-    bool elfPronto;
+    bool elfPronto, fonteAplicada;
     Point arrasto;
+    bool layoutAtivo;
+    readonly Panel ajustes = new Panel { AutoScroll=true, BackColor=Color.Transparent };
+    int fimCabecalho, inicioRodape;
+    Opcao fechar, minimizar;
 
     public JanelaLauncher(Opcoes opcoes)
     {
@@ -70,15 +236,20 @@ class JanelaLauncher : Form
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1104, 621);
+        AutoScaleMode=AutoScaleMode.None;
         DoubleBuffered = true;
         BackColor = Color.Black;
-        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-        fundo = Arte.Fundo();
+        try { Icon = Icon.ExtractAssociatedIcon(typeof(JanelaLauncher).Assembly.Location); } catch { }
+        fundo = Arte.Fundo(true);
 
         MontarControles();
         // Laid out at 96 DPI; fonts are in points and already follow the monitor DPI.
         Scale(new SizeF(K, K));
+        var area=Screen.FromPoint(Cursor.Position).WorkingArea;
+        ClientSize=new Size(Math.Min(ClientSize.Width,area.Width),Math.Min(ClientSize.Height,area.Height));
         ValidarJogo(cfg["jogo"], false);
+        layoutAtivo=true;
+        OrganizarInterface();
 
         MouseDown += delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) arrasto = e.Location; };
         MouseMove += delegate(object o, MouseEventArgs e)
@@ -89,7 +260,7 @@ class JanelaLauncher : Form
         {
             if (raizJogo == null)
             {
-                MessageBox.Show(this, L.T("pedir_dump"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                AvisoLauncher.Mostrar(this, L.T("pedir_dump"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 EscolherJogo();
             }
         };
@@ -99,116 +270,372 @@ class JanelaLauncher : Form
     {
         cfg["resolucao"] = resolucao.Valor; cfg["fps"] = fps.Valor; cfg["tela"] = tela.Valor; cfg["vsync"] = vsync.Valor; cfg["idioma"] = L.Idioma;
         cfg["proporcao"] = proporcao.Valor;
-        if (Traducao.AlgumDisponivel) cfg["texto"] = texto.Valor;
+        if (texto.Items.Count>1) cfg["texto"] = TextoSelecionado;
         if (raizJogo != null) cfg["jogo"] = raizJogo;
         cfg.Salvar();
     }
 
-    Label Rotulo(string texto, int x, int y)
+    Label Rotulo(Control pai)
     {
-        var l = new Label { Text = texto, AutoSize = true, BackColor = Color.Transparent, ForeColor = Tema.VermelhoClaro,
-                            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), Location = new Point(x, y) };
-        Controls.Add(l); return l;
+        var l = new Label { AutoSize = true, BackColor = Color.Transparent, ForeColor = Color.FromArgb(221,224,228),
+                            Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+        pai.Controls.Add(l); return l;
     }
 
     void MontarControles()
     {
-        const int y0 = 468;
-        rResolucao = Rotulo("", 36, y0);
-        resolucao = new Grupo(this, 36, y0 + 20, 68, "720p", "720p", "1080p", "1080p", "1440p", "1440p", "4K", "4K");
-        rFps = Rotulo("", 352, y0);
-        fps = new Grupo(this, 352, y0 + 20, 60, "30", "30", "60", "60", "120", "120");
-        rTela = Rotulo("", 560, y0);
-        tela = new Grupo(this, 560, y0 + 20, 100, "", "semborda", "", "janela");
+        Controls.Add(ajustes);
+        rResolucao = Rotulo(ajustes);
+        resolucao = new Grupo(ajustes, 0, 0, 68, "720p", "720p", "1080p", "1080p", "1440p", "1440p", "4K", "4K");
+        rFps = Rotulo(ajustes);
+        fps = new Grupo(ajustes, 0, 0, 60, "30", "30", "60", "60", "120", "120");
+        rTela = Rotulo(ajustes);
+        tela = new Grupo(ajustes, 0, 0, 100, "", "semborda", "", "janela");
         // V-Sync off presents at once and may tear (VRR monitors and the lowest latency).
-        rVsync = Rotulo("", 780, y0);
-        vsync = new Grupo(this, 780, y0 + 20, 52, "", "on", "", "off");
+        rVsync = Rotulo(ajustes);
+        vsync = new Grupo(ajustes, 0, 0, 52, "", "on", "", "off");
         vsync.Valor = Execucao.VSync(cfg["vsync"]);
         resolucao.Valor = cfg.Ou("resolucao", "4K"); fps.Valor = cfg.Ou("fps", "60"); tela.Valor = Execucao.Tela(cfg["tela"]);
         if (resolucao.Valor == null) resolucao.Valor = "4K";
         if (fps.Valor == null) fps.Valor = "60";
         if (tela.Valor == null) tela.Valor = "semborda";
 
-        rJogo = Rotulo("", 36, y0 + 88);
+        rJogo = Rotulo(this);
         rotuloJogo = new Label { AutoSize = false, BackColor = Color.Transparent, ForeColor = Tema.Texto,
-                                 Font = new Font("Segoe UI", 9.5f), Location = new Point(36, y0 + 108), Size = new Size(300, 22),
-                                 AutoEllipsis = true };
+                                 Font = new Font("Segoe UI", 9.5f),
+                                 AutoEllipsis = false, UseMnemonic=false };
         Controls.Add(rotuloJogo);
-        trocar = new Opcao("", "jogo") { Location = new Point(346, y0 + 101), Width = 140 };
+        trocar = new Opcao("", "jogo");
         trocar.Click += delegate { EscolherJogo(); };
         Controls.Add(trocar);
 
         // Monitor shape (ultrawide, experimental): wider 3D view, HUD and menus filling the screen.
-        rProporcao = Rotulo("", 500, y0 + 81);
-        proporcao = new Grupo(this, 500, y0 + 101, 40, "", "auto", "16:9", "16:9", "21:9", "21:9", "32:9", "32:9");
+        rProporcao = Rotulo(ajustes);
+        proporcao = new Grupo(ajustes, 0, 0, 40, "", "auto", "16:9", "16:9", "21:9", "21:9", "32:9", "32:9");
         proporcao.Valor = Execucao.Proporcao(cfg["proporcao"]);
         rProporcao.Visible = Execucao.Ultrawide;
         foreach (var o in proporcao.Opcoes) o.Visible = Execucao.Ultrawide;
 
         // The game's own text: English (the disc) or the translation shipped in traducao\.
-        int xTexto = Execucao.Ultrawide ? 692 : 500;
-        rTexto = Rotulo("", xTexto, y0 + 81);
-        texto = new Grupo(this, xTexto, y0 + 101, 46, "EN", "en", "BR", "pt", "FR", "fr", "ES", "es");
-        texto.Valor = Programa.TextoDoJogo(cfg);
-        texto.Mudou += delegate { SalvarCfg(); };
-        // Only the languages whose package is installed; English (the disc) whenever any is.
-        rTexto.Visible = Traducao.AlgumDisponivel;
-        foreach (var o in texto.Opcoes)
-        {
-            o.Visible = o.Valor == "en" ? Traducao.AlgumDisponivel : Traducao.Disponivel(o.Valor);
-            if (o.Visible) { o.Left = xTexto; xTexto += o.Width + 6; }   // no gap for a missing package
-        }
+        rTexto = Rotulo(ajustes);
+        texto=new ListaDeTexto { DropDownStyle=ComboBoxStyle.DropDownList, FlatStyle=FlatStyle.Flat,
+            DrawMode=DrawMode.OwnerDrawFixed, MaxDropDownItems=9, IntegralHeight=true,
+            Font=new Font("Segoe UI",10.5f), BackColor=Color.FromArgb(26,44,53), ForeColor=Tema.Texto };
+        foreach (var opcao in Traducao.Instalados()) texto.Items.Add(opcao);
+        string salvo=Programa.TextoDoJogo(cfg);
+        texto.SelectedIndex=0;
+        for (int i=0;i<texto.Items.Count;i++)
+            if (String.Equals(((Traducao.Idioma)texto.Items[i]).Codigo,salvo,StringComparison.OrdinalIgnoreCase))
+                texto.SelectedIndex=i;
+        texto.Visible=rTexto.Visible=texto.Items.Count>1;
+        texto.DrawItem+=delegate(object sender,DrawItemEventArgs e) {
+            if (e.Index<0) return;
+            bool realce=(e.State&DrawItemState.Selected)!=0 && (e.State&DrawItemState.ComboBoxEdit)==0;
+            using (var cor=new SolidBrush(realce ? Color.FromArgb(42,90,110) : texto.BackColor))
+                e.Graphics.FillRectangle(cor,e.Bounds);
+            using (var tinta=new SolidBrush(texto.ForeColor))
+            using (var formato=new StringFormat { LineAlignment=StringAlignment.Center, FormatFlags=StringFormatFlags.NoWrap,
+                    Trimming=StringTrimming.EllipsisCharacter }) {
+                var area=e.Bounds; area.Inflate(-Dip(8),0);
+                e.Graphics.DrawString(texto.Items[e.Index].ToString(),texto.Font,tinta,area,formato);
+            }
+            if ((e.State&DrawItemState.Focus)!=0) e.DrawFocusRectangle();
+        };
+        texto.SelectionChangeCommitted+=delegate { SalvarCfg(); };
+        ajustes.Controls.Add(texto);
 
-        jogar = new BotaoJogar { Location = new Point(900, y0 + 14), Size = new Size(176, 118) };
+        jogar = new BotaoJogar { EstiloMenu=true };
         jogar.Click += delegate { Jogar(); };
         Controls.Add(jogar);
 
-        var fechar = new Opcao("✕", "x") { Location = new Point(1104 - 46, 10), Size = new Size(36, 30) };
+        fechar = new Opcao("×", "x") { Location = new Point(1104 - 46, 10), Size = new Size(36, 30) };
         fechar.Font = new Font("Segoe UI", 10f);
         fechar.Click += delegate { SalvarCfg(); Close(); };
         Controls.Add(fechar);
-        var minimizar = new Opcao("–", "min") { Location = new Point(1104 - 88, 10), Size = new Size(36, 30) };
+        minimizar = new Opcao("–", "min") { Location = new Point(1104 - 88, 10), Size = new Size(36, 30) };
         minimizar.Click += delegate { WindowState = FormWindowState.Minimized; };
         Controls.Add(minimizar);
+        controles = new BotaoControles();
+        controles.Click += delegate { using (var editor = new Controles(cfg)) editor.ShowDialog(this); };
+        Controls.Add(controles);
         idioma = new Grupo(this, 1104 - 88 - 10 - 4 * 46, 10, 40, L.Nomes[0], L.Codigos[0], L.Nomes[1], L.Codigos[1],
                        L.Nomes[2], L.Codigos[2], L.Nomes[3], L.Codigos[3]);
         foreach (var o in idioma.Opcoes) { o.Height = 30; o.Font = new Font("Segoe UI Semibold", 9f); }
+        foreach (Control item in ajustes.Controls) {
+            var opcao=item as Opcao;
+            if (opcao!=null) opcao.EstiloMenu=true;
+        }
+        foreach (Control item in Controls) {
+            var opcao=item as Opcao;
+            if (opcao!=null) opcao.EstiloMenu=true;
+        }
         idioma.Valor = L.Idioma;
-        idioma.Mudou += delegate { L.Idioma = idioma.Valor; AplicarIdioma(); SalvarCfg(); };
+        idioma.Mudou += delegate {
+            if (L.Idioma==idioma.Valor) return;
+            L.Idioma=idioma.Valor;
+            AplicarIdioma();
+            SalvarCfg();
+        };
         AplicarIdioma();
+    }
+
+    const int WS_EX_COMPOSITED=0x02000000, WM_SETREDRAW=0x000B;
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd,IntPtr rect,IntPtr region,uint flags);
+
+    protected override CreateParams CreateParams
+    {
+        get {
+            var cp=base.CreateParams;
+            // The form and its child HWNDs present together, including first show.
+            cp.ExStyle |= WS_EX_COMPOSITED;
+            return cp;
+        }
     }
 
     void AplicarIdioma()
     {
-        rResolucao.Text = L.T("resolucao"); rFps.Text = L.T("fps"); rTela.Text = L.T("modo_tela"); rJogo.Text = L.T("jogo"); rTexto.Text = L.T("texto_jogo");
-        tela.Opcoes[0].Text = L.T("sem_borda"); tela.Opcoes[1].Text = L.T("janela");
-        rVsync.Text = L.T("vsync"); vsync.Opcoes[0].Text = L.T("sim"); vsync.Opcoes[1].Text = L.T("nao");
-        rProporcao.Text = L.T("proporcao"); proporcao.Opcoes[0].Text = L.T("auto");
-        trocar.Text = L.T("escolher_jogo"); jogar.Text = L.T("jogar");
-        rotuloJogo.Text = estado();
-        foreach (Control c in Controls) c.Invalidate();
+        // Before first show there is no visible frame to preserve. Once open,
+        // keep the previous frame until every caption and hit area is ready.
+        bool visivel=IsHandleCreated && Visible;
+        if (visivel) SendMessage(Handle,WM_SETREDRAW,IntPtr.Zero,IntPtr.Zero);
+        SuspendLayout();
+        ajustes.SuspendLayout();
+        try {
+            rResolucao.Text = L.T("resolucao"); rFps.Text = L.T("fps"); rTela.Text = L.T("modo_tela"); rJogo.Text = L.T("jogo"); rTexto.Text = L.T("texto_jogo");
+            tela.Opcoes[0].Text = L.T("sem_borda"); tela.Opcoes[1].Text = L.T("janela");
+            rVsync.Text = L.T("vsync"); vsync.Opcoes[0].Text = L.T("sim"); vsync.Opcoes[1].Text = L.T("nao");
+            rProporcao.Text = L.T("proporcao"); proporcao.Opcoes[0].Text = L.T("auto");
+            trocar.Text = L.T("escolher_jogo"); jogar.Text = L.T("jogar");
+            controles.Text = L.T("controles");
+            texto.AccessibleName=rTexto.Text;
+            rotuloJogo.Text = RecursosControle.ParaExibir(estado());
+            OrganizarInterface();
+        } finally {
+            ajustes.ResumeLayout(true);
+            ResumeLayout(true);
+            if (visivel) {
+                SendMessage(Handle,WM_SETREDRAW,new IntPtr(1),IntPtr.Zero);
+                const uint RDW_INVALIDATE=1, RDW_ERASE=4, RDW_ALLCHILDREN=0x80, RDW_FRAME=0x400;
+                RedrawWindow(Handle,IntPtr.Zero,IntPtr.Zero,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_FRAME);
+            }
+        }
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    static int Dip(float n) { return (int)Math.Ceiling(n*K); }
+
+    // One row per setting. Measure the translated labels at the actual DPI
+    // before dividing the sidebar into evenly spaced columns for that row.
+    void OrganizarInterface()
     {
-        var g = e.Graphics;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        // Raised so the logo at the bottom of the dump's PIC1.PNG clears the band.
-        g.DrawImage(fundo, new Rectangle(0, -(int)(44 * K), ClientSize.Width, ClientSize.Height));
-        // Dark band behind the controls: the picture is light there and has its copyright text (layout
-        // coordinates are at 96 DPI, times K).
-        int topo = (int)(436 * K), x0 = (int)(36 * K), linha = (int)(458 * K);
-        var faixa = new Rectangle(0, topo, ClientSize.Width, linha - topo);
-        using (var b = new LinearGradientBrush(new Rectangle(faixa.X, faixa.Y - 1, faixa.Width, faixa.Height + 2), Color.FromArgb(0, 6, 6, 10), Color.FromArgb(255, 6, 6, 10), 90f))
-            g.FillRectangle(b, faixa);
-        using (var b = new SolidBrush(Color.FromArgb(6, 6, 10))) g.FillRectangle(b, 0, linha, ClientSize.Width, ClientSize.Height - linha);
-        using (var pen = new Pen(Color.FromArgb(160, Tema.Vermelho), 2f * K)) g.DrawLine(pen, x0, linha, ClientSize.Width - x0, linha);
-        using (var pen = new Pen(Color.FromArgb(70, Tema.Azul), K)) g.DrawLine(pen, x0, linha + 3 * K, ClientSize.Width - x0, linha + 3 * K);
-        using (var pen = new Pen(Color.FromArgb(90, 90, 98), 1f)) g.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
-        base.OnPaint(e);
+        if (!layoutAtivo || ClientSize.Width<=0 || ClientSize.Height<=0) return;
+        SuspendLayout();
+        ajustes.SuspendLayout();
+        try {
+            int w=ClientSize.Width, h=ClientSize.Height;
+            int margem=Dip(24), espaco=Dip(9), topo=Dip(11), botao=Dip(34);
+            fechar.Location=new Point(w-margem-fechar.Width,topo);
+            minimizar.Location=new Point(fechar.Left-espaco-minimizar.Width,topo);
+            int x=minimizar.Left-Dip(20);
+            for (int i=idioma.Opcoes.Count-1;i>=0;i--) {
+                var o=idioma.Opcoes[i]; x-=o.Width; o.Location=new Point(x,topo); x-=espaco;
+            }
+            controles.Location=new Point(margem,topo);
+            fimCabecalho=topo+Math.Max(controles.Height,fechar.Height)+topo;
+
+            int acao=Math.Min(Dip(164),w/5);
+            int pasta;
+            using (var g=CreateGraphics())
+                pasta=Math.Max(Dip(122),(int)Math.Ceiling(g.MeasureString(trocar.Text,trocar.Font).Width)+Dip(20));
+            int livre=Math.Max(Dip(90),w-2*margem-acao-pasta-2*Dip(18));
+            int caminho=rotuloJogo.GetPreferredSize(new Size(livre,0)).Height;
+            int nome=rJogo.PreferredHeight;
+            int alturaRodape=Math.Max(Dip(76),nome+Dip(4)+caminho+Dip(22));
+            inicioRodape=h-alturaRodape;
+            int meio=inicioRodape+alturaRodape/2;
+            rJogo.Location=new Point(margem,meio-(nome+Dip(4)+caminho)/2);
+            rotuloJogo.SetBounds(margem,rJogo.Bottom+Dip(4),livre,caminho+1);
+            jogar.SetBounds(w-margem-acao,meio-Dip(23),acao,Dip(46));
+            trocar.SetBounds(jogar.Left-Dip(18)-pasta,meio-botao/2,pasta,botao);
+
+            Label[] legendas={rResolucao,rFps,rTela,rVsync,rProporcao,rTexto};
+            Grupo[] grupos={resolucao,fps,tela,vsync,proporcao};
+            var linhas=new List<int>();
+            int larguraMinima=0, alturaLegenda=0;
+            using (var g=CreateGraphics()) {
+                for (int i=0;i<grupos.Length;i++) {
+                    if (i==4 && !Execucao.Ultrawide) continue;
+                    linhas.Add(i);
+                    var pref=legendas[i].GetPreferredSize(Size.Empty);
+                    alturaLegenda=Math.Max(alturaLegenda,pref.Height);
+                    int maior=0, n=0;
+                    foreach (var o in grupos[i].Opcoes) {
+                        maior=Math.Max(maior,(int)Math.Ceiling(g.MeasureString(o.Text,o.Font).Width)+Dip(15));
+                        n++;
+                    }
+                    larguraMinima=Math.Max(larguraMinima,Math.Max(pref.Width,n*maior+(n-1)*espaco));
+                }
+            }
+            if (texto.Items.Count>1) {
+                linhas.Add(grupos.Length);
+                var pref=rTexto.GetPreferredSize(Size.Empty);
+                alturaLegenda=Math.Max(alturaLegenda,pref.Height);
+                larguraMinima=Math.Max(larguraMinima,pref.Width);
+            }
+            int painel=Math.Max(larguraMinima+2*margem+SystemInformation.VerticalScrollBarWidth,
+                Math.Min(Dip(374),w*35/100));
+            ajustes.SetBounds(0,fimCabecalho,painel,Math.Max(1,inicioRodape-fimCabecalho));
+            int interno=Dip(6), bloco=alturaLegenda+interno+botao;
+            int intervalo=Math.Max(Dip(13),Math.Min(Dip(29),(ajustes.Height-linhas.Count*bloco)/(linhas.Count+1)));
+            int conteudo=linhas.Count*(bloco+intervalo)+intervalo;
+            ajustes.AutoScrollMinSize=new Size(0,conteudo);
+            int coluna=painel-2*margem-(conteudo>ajustes.Height ? SystemInformation.VerticalScrollBarWidth : 0);
+            int y=Math.Max(intervalo,(ajustes.Height-conteudo)/2+intervalo)+ajustes.AutoScrollPosition.Y;
+            foreach (int i in linhas) {
+                legendas[i].Location=new Point(margem,y);
+                if (i==grupos.Length) {
+                    texto.ItemHeight=Math.Max(1,botao-Dip(6));
+                    texto.SetBounds(margem,y+alturaLegenda+interno,coluna,botao);
+                    break;
+                }
+                var opcoes=grupos[i].Opcoes;
+                int count=opcoes.Count, celulas=coluna-(count-1)*espaco;
+                for (int j=0;j<count;j++) {
+                    int esquerda=margem+j*espaco+j*celulas/count;
+                    int largura=(j+1)*celulas/count-j*celulas/count;
+                    opcoes[j].SetBounds(esquerda,y+alturaLegenda+interno,largura,botao);
+                }
+                y+=bloco+intervalo;
+            }
+        } finally { ajustes.ResumeLayout(true); ResumeLayout(false); }
+        Invalidate(true);
+    }
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        OrganizarInterface();
     }
 
-    void Estado(Func<string> texto, Color cor) { estado = texto; rotuloJogo.Text = texto(); rotuloJogo.ForeColor = cor; AtualizarJogar(); }
+    protected override void OnLoad(EventArgs e)
+    {
+        PrepararFundo();
+        base.OnLoad(e);
+    }
+
+    void LiberarFundoComposto()
+    {
+        if (fundoComposto!=null) { fundoComposto.Dispose(); fundoComposto=null; }
+    }
+
+    bool PrepararFundo()
+    {
+        if (!layoutAtivo || fundo==null || ClientSize.Width<1 || ClientSize.Height<1) return false;
+        if (fundoComposto!=null && fundoComposto.Size==ClientSize && areaDoFundo==ajustes.Bounds) return true;
+        LiberarFundoComposto();
+        fundoComposto=new Bitmap(ClientSize.Width,ClientSize.Height,PixelFormat.Format32bppPArgb);
+        areaDoFundo=ajustes.Bounds;
+        using (var g=Graphics.FromImage(fundoComposto)) {
+            g.Clear(BackColor);
+            DesenharFundo(g);
+        }
+        return true;
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (!PrepararFundo()) { base.OnPaintBackground(e); return; }
+        // WinForms asks the parent for the background of every transparent
+        // child. Copy just the requested pixels from the prepared artwork.
+        var area=Rectangle.Intersect(ClientRectangle,e.ClipRectangle);
+        if (!area.IsEmpty) e.Graphics.DrawImage(fundoComposto,area,area,GraphicsUnit.Pixel);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) {
+            layoutAtivo=false;
+            LiberarFundoComposto();
+            if (fundo!=null) { fundo.Dispose(); fundo=null; }
+        }
+        base.Dispose(disposing);
+    }
+
+    void DesenharFundo(Graphics g)
+    {
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        int w=ClientSize.Width, h=ClientSize.Height, painel=ajustes.Width;
+        if (w<=0 || h<=0) return;
+        // PIC1 is a single composition. Carry its stone texture beneath the
+        // settings and keep the face and logo in the open side of the frame.
+        float escala=Math.Max((float)h/fundo.Height,(float)w/fundo.Width);
+        if (inicioRodape>0) {
+            float alturaLivre=(inicioRodape-Dip(23))/.865f;
+            escala=Math.Min(escala,Math.Max(.90f*w/fundo.Width,alturaLivre/fundo.Height));
+        }
+        float iw=fundo.Width*escala, ih=fundo.Height*escala;
+        float esquerda=Math.Min(0,Math.Max(w-iw,painel+.45f*(w-painel)-.60f*iw));
+        if (iw<w) esquerda=w-iw;
+        float yArte=Math.Min((h-ih)*.32f,inicioRodape-Dip(8)-.909f*ih);
+        yArte=Math.Max(yArte,Dip(2)-.05f*ih);
+        if (esquerda>0) {
+            // Extend only the stone margin when fitting the full illustration.
+            var salvo=g.Save();
+            g.TranslateTransform(esquerda,yArte); g.ScaleTransform(-1,1);
+            g.DrawImage(fundo,new RectangleF(0,0,iw,ih)); g.Restore(salvo);
+        }
+        g.DrawImage(fundo,new RectangleF(esquerda,yArte,iw,ih));
+        var lateral=new Rectangle(0,0,Math.Max(2,painel+Dip(104)),h);
+        using (var sombra=new LinearGradientBrush(lateral,Color.Black,Color.Transparent,0f)) {
+            sombra.InterpolationColors=new ColorBlend {
+                Positions=new[]{0f,.56f,.77f,1f},
+                Colors=new[]{Color.FromArgb(214,6,9,14),Color.FromArgb(217,6,9,14),
+                    Color.FromArgb(194,6,9,14),Color.FromArgb(0,6,9,14)}
+            };
+            g.FillRectangle(sombra,lateral);
+        }
+        // The original menu frames its type with fine rules. Only the command
+        // strip at the bottom spans the full illustration.
+        int guia=Dip(15);
+        using (var linha=new Pen(Color.FromArgb(93,209,218,224),Math.Max(1,K*.65f))) {
+            g.DrawLine(linha,guia,0,guia,inicioRodape);
+            g.DrawLine(linha,0,fimCabecalho,painel-Dip(22),fimCabecalho);
+        }
+        int inicioIdiomas=idioma.Opcoes[0].Left-Dip(18);
+        var ferramentas=new Rectangle(inicioIdiomas,0,w-inicioIdiomas,fechar.Bottom+Dip(9));
+        if (ferramentas.Width>0 && ferramentas.Height>0)
+            using (var faixa=new LinearGradientBrush(ferramentas,Color.Transparent,Color.Black,0f)) {
+                faixa.InterpolationColors=new ColorBlend { Positions=new[]{0f,.10f,1f},
+                    Colors=new[]{Color.FromArgb(0,4,5,8),Color.FromArgb(165,4,5,8),Color.FromArgb(202,4,5,8)} };
+                g.FillRectangle(faixa,ferramentas);
+            }
+        using (var faixa=new SolidBrush(Color.FromArgb(226,7,8,12)))
+            g.FillRectangle(faixa,0,inicioRodape,w,h-inicioRodape);
+        using (var linha=new Pen(Color.FromArgb(155,104,44,48),K))
+            g.DrawLine(linha,0,inicioRodape,w,inicioRodape);
+        using (var linha=new Pen(Color.FromArgb(79,214,223,230),Math.Max(1,K*.65f)))
+            g.DrawLine(linha,0,inicioRodape+Dip(4),w,inicioRodape+Dip(4));
+    }
+
+    void AplicarFonteDoDump()
+    {
+        if (fonteAplicada || !RecursosControle.FonteDisponivel) return;
+        SuspendLayout();
+        try {
+            var itens=new List<Control>();
+            foreach (Control item in Controls) if (item!=ajustes) itens.Add(item);
+            foreach (Control item in ajustes.Controls) itens.Add(item);
+            foreach (Control item in itens) {
+                item.Font=RecursosControle.Fonte(item.Font.SizeInPoints,GraphicsUnit.Point);
+                var rotulo=item as Label;
+                if (rotulo!=null) rotulo.UseCompatibleTextRendering=true;
+            }
+            Font=RecursosControle.Fonte(10,GraphicsUnit.Point);
+            fonteAplicada=true;
+        } finally { ResumeLayout(true); }
+        Invalidate(true);
+    }
+
+    void Estado(Func<string> texto, Color cor) { estado = texto; rotuloJogo.Text = RecursosControle.ParaExibir(texto()); rotuloJogo.ForeColor = cor; AtualizarJogar(); OrganizarInterface(); }
 
     bool ValidarJogo(string escolhida, bool avisar)
     {
@@ -223,24 +650,29 @@ class JanelaLauncher : Form
             if (raiz == null || !File.Exists(Path.Combine(raiz, "PS3_GAME", "USRDIR", "EBOOT.BIN")))
             {
                 Estado(() => L.T("nenhum_jogo"), Color.FromArgb(255, 150, 140));
-                if (avisar) MessageBox.Show(this, dump.Iso && raiz == null ? L.T("iso_falhou") : L.T("sem_eboot"),
+                if (avisar) AvisoLauncher.Mostrar(this, dump.Iso && raiz == null ? L.T("iso_falhou") : L.T("sem_eboot"),
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             if (!Dump.EhBleach(raiz))
             {
                 Estado(() => dump.Origem + L.T("nao_blus"), Color.FromArgb(255, 150, 140));
-                if (avisar) MessageBox.Show(this, L.T("nao_bleach"), Text,
+                if (avisar) AvisoLauncher.Mostrar(this, L.T("nao_bleach"), Text,
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             raizJogo = dump.Origem;
-            if (Arte.GuardarDoDump(raiz)) { fundo = Arte.Fundo(); Invalidate(); }
+            RecursosControle.Carregar(raiz);
+            bool primeiraFonte=!fonteAplicada && RecursosControle.FonteDisponivel;
+            AplicarFonteDoDump();
+            if (Arte.GuardarDoDump(raiz) || primeiraFonte) {
+                var anterior=fundo; fundo=Arte.Fundo(true); anterior.Dispose(); LiberarFundoComposto(); Invalidate(true);
+            }
             elfPronto = Dump.ElfPronto();
             if (!elfPronto && avisar)
             {
                 string erro = Espera.Rodar(this, L.T("preparando"), () => Dump.Decifrar(raiz));
-                if (erro != null) MessageBox.Show(this, erro, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (erro != null) AvisoLauncher.Mostrar(this, erro, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 elfPronto = erro == null;
             }
             bool pronto = elfPronto;
@@ -276,7 +708,7 @@ class JanelaLauncher : Form
     {
         string raiz = Firmware.Raiz();
         if (raiz != null) return raiz;
-        var r = MessageBox.Show(dono, L.T("pedir_pup"), Instalacao.Titulo, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
+        var r = AvisoLauncher.Mostrar(dono, L.T("pedir_pup"), Instalacao.Titulo, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
         if (r == DialogResult.Cancel) return null;
         if (r == DialogResult.Yes)
             try { Process.Start(L.T("url_sony")); } catch { }
@@ -285,7 +717,7 @@ class JanelaLauncher : Form
         {
             if (dlg.ShowDialog(dono) != DialogResult.OK) return null;
             string erro = Espera.Rodar(dono, L.T("extraindo"), () => Firmware.InstalarPup(dlg.FileName));
-            if (erro != null) { MessageBox.Show(dono, erro, Instalacao.Titulo, MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
+            if (erro != null) { AvisoLauncher.Mostrar(dono, erro, Instalacao.Titulo, MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
         }
         return Firmware.Raiz();
     }
@@ -301,8 +733,8 @@ class JanelaLauncher : Form
         Cursor = Cursors.WaitCursor;
         string raiz = dump.Abrir();
         Cursor = Cursors.Default;
-        if (raiz == null) { MessageBox.Show(this, L.T("nao_abriu"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-        string res = resolucao.Valor, f = fps.Valor, t = tela.Valor, tx = texto.Valor, pr = proporcao.Valor, vs = vsync.Valor;
+        if (raiz == null) { AvisoLauncher.Mostrar(this, L.T("nao_abriu"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        string res = resolucao.Valor, f = fps.Valor, t = tela.Valor, tx = TextoSelecionado, pr = proporcao.Valor, vs = vsync.Valor;
         Hide();
         var thread = new System.Threading.Thread(() =>
         {
@@ -313,7 +745,7 @@ class JanelaLauncher : Form
             BeginInvoke((Action)delegate
             {
                 Show(); Activate();
-                if (falha != null) MessageBox.Show(this, L.T("nao_iniciou") + falha, Text);
+                if (falha != null) AvisoLauncher.Mostrar(this, L.T("nao_iniciou") + falha, Text);
                 else if (codigo != 0) Programa.AvisarErro(this);
             });
         });
@@ -329,7 +761,7 @@ static class Programa
 
     public static void AvisarErro(IWin32Window dono)
     {
-        MessageBox.Show(dono, L.T("erro_jogo") + Instalacao.Logs, Instalacao.Titulo,
+        AvisoLauncher.Mostrar(dono, L.T("erro_jogo") + Instalacao.Logs, Instalacao.Titulo,
             MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
@@ -338,7 +770,7 @@ static class Programa
     {
         try { Directory.CreateDirectory(Instalacao.Dados);
               File.WriteAllText(Path.Combine(Instalacao.Dados, "launcher-erro.txt"), DateTime.Now + "\r\n" + ex, Encoding.UTF8); } catch { }
-        MessageBox.Show(L.T("erro_launcher") + ex.Message + L.T("detalhes_em") +
+        AvisoLauncher.Mostrar(null, L.T("erro_launcher") + ex.Message + L.T("detalhes_em") +
                         Path.Combine(Instalacao.Dados, "launcher-erro.txt"), Instalacao.Titulo, MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
@@ -367,12 +799,11 @@ static class Programa
             if (!Dump.ElfPronto())
             {
                 string erro = Dump.Decifrar(raiz);
-                if (erro != null) { MessageBox.Show(erro, Instalacao.Titulo, MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+                if (erro != null) { RecursosControle.Carregar(raiz); AvisoLauncher.Mostrar(null, erro, Instalacao.Titulo, MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
             }
             int codigo = Execucao.Rodar(raiz, firmware, cfg.Ou("resolucao", "4K"), cfg.Ou("fps", "60"), Execucao.Tela(cfg["tela"]),
                                         Traducao.Preparar(raiz, TextoDoJogo(cfg)), cfg["proporcao"], Execucao.VSync(cfg["vsync"]));
-            dump.Fechar();
-            if (codigo != 0) AvisarErro(null);
+            if (codigo != 0) { RecursosControle.Carregar(raiz); AvisarErro(null); }
             return codigo;
         }
         finally { dump.Fechar(); }
@@ -401,11 +832,11 @@ static class Programa
         {
             string a = args[i].ToLowerInvariant(), v = i + 1 < args.Length ? args[i + 1] : null;
             string vm = v == null ? null : v.ToLowerInvariant();
-            if (vm == "br" || vm == "pt-br") vm = "pt";   // the launcher shows Portuguese as BR
+            if (vm == "br" || (vm == "pt-br" && Traducao.Disponivel("pt"))) vm = "pt";
             if (a == "--jogar" || a == "--play" || a == "--jugar") direto = true;
             else if (a == "--fps" && (v == "30" || v == "60" || v == "120")) { cfg["fps"] = v; i++; }
             else if (a == "--vsync" && (vm == "on" || vm == "off")) { cfg["vsync"] = vm; i++; }
-            else if ((a == "--texto" || a == "--text") && (vm == "en" || Array.IndexOf(Traducao.Idiomas, vm) >= 0)) { cfg["texto"] = vm; i++; }
+            else if ((a == "--texto" || a == "--text") && (vm == "en" || Traducao.Disponivel(vm))) { cfg["texto"] = vm; i++; }
             else if ((a == "--tela" || a == "--display") && vm != null)
             {
                 // "fullscreen"/"exclusiva" (older shortcuts) now mean borderless fullscreen.

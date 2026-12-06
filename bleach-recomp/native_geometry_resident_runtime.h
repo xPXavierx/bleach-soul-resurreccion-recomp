@@ -3,6 +3,7 @@
 #include "native_geometry_pose_plan.h"
 #include "native_geometry_resident.h"
 #include "native_geometry_trace.h"
+#include "native_geometry_rigid_runtime.h"
 extern int bleach_native_resident_mode;
 extern unsigned bleach_native_resident_stride;
 extern void bleach_native_resident_record(unsigned,int,int);
@@ -82,8 +83,69 @@ static int bleach_resident_prepare(spu_context* c,bleach_resident_plan* p){
     p->input[p->ni++]=(ps3_geo_resident_input){p->tail_inputs,sizeof(p->tail_inputs)};
     return 1;
 }
+static int bleach_geometry_rigid_empty(spu_context* c,const bleach_resident_plan* p,
+    void(*reference)(spu_context*),void(*indices)(spu_context*)){
+    if(!bleach_rigid_enabled() || p->pose.job.palette_entries!=1)return 0;
+    const uint32_t sp=c->gpr[1]._u32[0],d=p->decode.descriptor,header=c->gpr[81]._u32[0];
+    const unsigned char* desc=p->decode.result_descriptor;
+    // Only the original 0x560 -> 0x5110(mode=2,offset=0) drawing route.
+    if(header>SPU_LS_SIZE-0xf0 || c->gpr[82]._u32[0]!=d || sp>SPU_LS_SIZE-0x360 ||
+       !(desc[0]&128) || ps3_geo_read_be32(desc+0x184) || desc[0x140]>4)return 0;
+    u128 dispatch=spu_rotqby(ps3_skin4_load(c->ls+header+0xe0),c->gpr[81]);
+    if(dispatch._u32[0]&3)return 0;
+    unsigned count=bleach_triangle_be16(desc+0x190);
+    uint32_t index=ps3_geo_read_be32(c->ls+sp+0xb4);
+    size_t bytes=((size_t)count*2+15)&~(size_t)15;
+    if(!count || count%3 || (index&15) || !bleach_decode_range(index,bytes,SPU_LS_SIZE) ||
+       ps3_geo_overlap(c->ls+index,bytes,c->ls+d,416) ||
+       ps3_geo_overlap(c->ls+index,bytes,c->ls+sp-1200,0x360+1200))return 0;
+    ps3_rigid_bounds bounds;
+    if(!bleach_rigid_cached(p->decode.job.xyz_f32_be.data,p->pose.job.influences.data,
+        p->pose.job.palette.data,p->pose.job.vertices,&bounds))return 0;
+    ps3_geometry_projection_job view;bleach_rigid_view(desc,&view);
+    unsigned plane=ps3_rigid_bounds_clip(&bounds,&view);if(!plane)return 0;
+    unsigned char empty[416];memcpy(empty,desc,416);
+    ps3_geo_write_be32(empty+0x50,index);ps3_geo_write_be32(empty+0x58,index);
+    empty[0x190]=empty[0x191]=0;
+    static SPU_THREAD_LOCAL int limit=-1;
+    static SPU_THREAD_LOCAL unsigned verified;
+    if(limit<0){const char* e=getenv("BLEACH_RIGID_VERIFY");limit=e?atoi(e):0;}
+    int verify=verified<(unsigned)(limit>0?limit:0);
+#ifdef BLEACH_RIGID_TRIAL_VERIFY
+    verify=verify && BLEACH_RIGID_TRIAL_VERIFY();
+#endif
+    if(verify){
+        static SPU_THREAD_LOCAL spu_context* original;
+        if(!original)original=(spu_context*)malloc(sizeof(*original));
+        if(!original)return 0;
+        memcpy(original,c,sizeof(*c));original->ls=original->ls_store;
+        const unsigned fp=_mm_getcsr();void(*incoming)(spu_context*)=g_spu_trampoline_fn;
+        reference(original);
+        original->gpr[3]=original->gpr[82];original->gpr[4]=spu_zero();original->gpr[4]._u32[0]=index;
+        original->gpr[0]=spu_link(0x490);original->host_depth++;
+        indices(original);spu_drain_call(original,0x490);original->host_depth--;
+        bleach_triangle_plan tri;
+        int valid=bleach_triangle_prepare(original->ls,SPU_LS_SIZE,d,2,0,sp,&tri);
+        unsigned kept=valid?bleach_triangle_execute_mode(original->ls,&tri,1):UINT32_MAX;
+        int same=valid && !kept && !memcmp(empty,original->ls+d,416) &&
+            !memcmp(c->ls+sp+0x340,original->ls+sp+0x340,32) &&
+            !memcmp(&c->gpr[82],&original->gpr[82],sizeof(u128)) &&
+            !memcmp(&c->gpr[85],&original->gpr[85],sizeof(u128));
+        g_spu_trampoline_fn=incoming;_mm_setcsr(fp);
+        if(!same){fprintf(stderr,"[rigid-cull] MISMATCH vertices=%u kept=%u descriptor=%x plane=%u\n",p->pose.job.vertices,kept,d,plane);abort();}
+        ++verified;fprintf(stderr,"[rigid-cull] PASS thread=%lu check=%u vertices=%u plane=%u\n",GetCurrentThreadId(),verified,p->pose.job.vertices,plane);
+    }
+    // Same descriptor and empty index write footprint consumed by 0x4DC.
+    // No geometry is published. The original allocator, command publication,
+    // completion, return link and saved-register restoration still execute.
+    memcpy(c->ls+d,empty,416);memset(c->ls+index,0,bytes<48?bytes:48);
+#ifdef BLEACH_RIGID_TRIAL_REJECT
+    BLEACH_RIGID_TRIAL_REJECT();
+#endif
+    return 1;
+}
 static int bleach_geometry_resident_try(spu_context* c,void(*run)(spu_context*),
-    void(*between)(spu_context*),void(*reference)(spu_context*)){
+    void(*between)(spu_context*),void(*reference)(spu_context*),void(*indices)(spu_context*)){
     if(!bleach_native_resident_mode || bleach_geometry_phase_observer)return 0;
     const uint64_t trace_total=ps3_geo_trace_begin();
     uint64_t trace_stage=trace_total;
@@ -94,6 +156,9 @@ static int bleach_geometry_resident_try(spu_context* c,void(*run)(spu_context*),
     if(!prepared){
         ps3_geo_trace_end(107,0,2,trace_total);
         bleach_native_resident_record(0,0,0);return 0;
+    }
+    if(bleach_geometry_rigid_empty(c,&p,reference,indices)){
+        ps3_geo_trace_end(107,p.pose.job.vertices,3,trace_total);return 2;
     }
     trace_stage=trace_total?ps3_ft_now():0;
     int hit=0;ps3_geo_resident_lease* lease=ps3_geo_resident_acquire(p.input,p.ni,p.output,p.no,&hit);
@@ -159,8 +224,8 @@ static int bleach_geometry_resident_try(spu_context* c,void(*run)(spu_context*),
     bleach_native_resident_record(p.pose.job.vertices,hit,verify);return 1;
 }
 #else
-static int bleach_geometry_resident_try(spu_context* c,void(*run)(spu_context*),void(*between)(spu_context*),void(*reference)(spu_context*)){
-    (void)c;(void)run;(void)between;(void)reference;return 0;
+static int bleach_geometry_resident_try(spu_context* c,void(*run)(spu_context*),void(*between)(spu_context*),void(*reference)(spu_context*),void(*indices)(spu_context*)){
+    (void)c;(void)run;(void)between;(void)reference;(void)indices;return 0;
 }
 #endif
 #endif

@@ -1,15 +1,15 @@
 /* Included by rsx_live_draw.c after ld_scaled_blit_pso. All rectangles here
  * are physical GPU pixels; UVs are normalized. Callers explicitly supply
  * resource ownership states, which are restored before returning. */
-static int ld_transfer_image(ID3D12Resource* source, u32 source_srv,
+static int ld_transfer_image_filtered(ID3D12Resource* source, u32 source_srv,
     D3D12_RESOURCE_STATES source_state, ID3D12Resource* destination,
     D3D12_CPU_DESCRIPTOR_HANDLE destination_rtv,
     D3D12_RESOURCE_STATES destination_state, DXGI_FORMAT format,
-    const float uv[4], u32 x, u32 y, u32 width, u32 height)
+    const float uv[4], u32 x, u32 y, u32 width, u32 height, const float* sprite)
 {
     if (!source || !destination || source == destination || !width || !height)
         return 0;
-    ID3D12PipelineState* pso = ld_scaled_blit_pso(format);
+    ID3D12PipelineState* pso = ld_scaled_blit_pso(format, sprite != NULL);
     if (!pso) return 0;
     u32 slots[SRV_TABLE_SIZE];
     for (u32 i = 0; i < SRV_TABLE_SIZE; ++i) slots[i] = SRV_WHITE;
@@ -42,6 +42,7 @@ static int ld_transfer_image(ID3D12Resource* source, u32 source_srv,
     rsx_rec_pso(g.frame, pso);
     rsx_rec_root(g.frame, g_sblit_rs);
     rsx_rec_SetGraphicsRoot32BitConstants(g.frame, 0, 4, uv, 0);
+    if (sprite) rsx_rec_SetGraphicsRoot32BitConstants(g.frame, 0, 4, sprite, 4);
     rsx_rec_SetGraphicsRootDescriptorTable(g.frame, 1, table);
     D3D12_VIEWPORT vp = {(float)x, (float)y, (float)width, (float)height, 0, 1};
     D3D12_RECT sc = {(LONG)x, (LONG)y, (LONG)(x + width), (LONG)(y + height)};
@@ -56,6 +57,16 @@ static int ld_transfer_image(ID3D12Resource* source, u32 source_srv,
     }
     if (count) rsx_rec_ResourceBarrier(g.frame, count, barriers);
     return 1;
+}
+
+static int ld_transfer_image(ID3D12Resource* source, u32 source_srv,
+    D3D12_RESOURCE_STATES source_state, ID3D12Resource* destination,
+    D3D12_CPU_DESCRIPTOR_HANDLE destination_rtv,
+    D3D12_RESOURCE_STATES destination_state, DXGI_FORMAT format,
+    const float uv[4], u32 x, u32 y, u32 width, u32 height)
+{
+    return ld_transfer_image_filtered(source, source_srv, source_state, destination,
+        destination_rtv, destination_state, format, uv, x, y, width, height, 0);
 }
 
 /* Host images have no guest address and never enter the guest alias table.

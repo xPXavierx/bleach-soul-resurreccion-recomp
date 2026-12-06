@@ -58,6 +58,8 @@ Contributions are entirely optional, and the project remains free for everyone. 
 Downloads are kept in `%LOCALAPPDATA%\BleachSoulResurreccion\downloads`, so a reinstall or an update does not
 download everything again.
 
+The verified US disc reports `VERSION 01.02` and `APP_VER 01.00` in `PARAM.SFO`. Setup checks the contents of `PS3_GAME/USRDIR/EBOOT.BIN`. If you see a version error, run `Get-FileHash -Algorithm SHA256 -LiteralPath '.\PS3_GAME\USRDIR\EBOOT.BIN'` in PowerShell from the dump root or the mounted disc. The expected SHA-256 is `bad22f5ef94f516235240efba9d8ba39ac5b0f025d734fe807dc973ccaec67fd`. To report a mismatch, include your hash and the exact error message.
+
 #### Why does RPCS3 come with it?
 
 [RPCS3](https://rpcs3.net) is the open-source PS3 emulator (GPL v2). The setup uses its program for only two
@@ -76,6 +78,10 @@ automatically while the game runs.
 - **Esc does not quit the game.** To quit, use the game's menu, the window's close button or Alt+F4.
 - **Shortcuts without the launcher:** see the *Launch options* folder in the install folder (`--play`, `--fps`,
   `--display`, `--vsync on|off`, `--resolution`, `--aspect`, `--text`).
+
+In **Controls**, choose **Automatic**, **PlayStation**, **Xbox**, or **Nintendo** for in-game button icons. Assign a PS3 command to a physical button and choose **Save**. Assigning a command swaps the two bindings. **Restore defaults** and **Save** restore the original bindings and automatic icons. The launcher and direct-play shortcuts use the same profile. Open **Full layout** to review the buttons and stick-press prompts for each controller family. **Game Text** lists the translations installed alongside the original English. On Windows, gameplay uses XInput. If a controller bridge hides the physical model, select its icon layout manually.
+
+**Default controls.** On the keyboard, use the arrow keys for the D-pad and left stick, Z/X/A/S for Cross/Circle/Square/Triangle, Q/W for L1/R1, 1/2 for L2/R2, and Enter/Tab for Start/Select. The keyboard takes over when the game window is focused and the first XInput slot is free. On an Xbox controller, A/B/X/Y correspond to Cross/Circle/Square/Triangle.
 
 ### Known issues
 
@@ -170,6 +176,8 @@ As contribuições são totalmente opcionais, e o projeto continua gratuito para
 Os downloads ficam guardados em `%LOCALAPPDATA%\BleachSoulResurreccion\downloads`; uma reinstalação ou
 atualização não baixa tudo de novo.
 
+O disco americano verificado informa `VERSION 01.02` e `APP_VER 01.00` no `PARAM.SFO`. O instalador confere o conteúdo de `PS3_GAME/USRDIR/EBOOT.BIN`. Se aparecer um erro de versão, abra o PowerShell na raiz do dump ou do disco montado e execute `Get-FileHash -Algorithm SHA256 -LiteralPath '.\PS3_GAME\USRDIR\EBOOT.BIN'`. O SHA-256 esperado é `bad22f5ef94f516235240efba9d8ba39ac5b0f025d734fe807dc973ccaec67fd`. Para relatar uma divergência, informe o hash obtido e a mensagem de erro exata.
+
 #### Por que o RPCS3 vem junto?
 
 O [RPCS3](https://rpcs3.net) é o emulador de PS3 de código aberto (GPL v2). O setup usa o programa dele só para
@@ -188,6 +196,10 @@ enquanto o jogo roda.
 - **Esc não fecha o jogo.** Para sair, use o menu do jogo, o botão de fechar da janela ou Alt+F4.
 - **Atalhos sem launcher:** veja a pasta *Opções de execução* na pasta de instalação (`--jogar`, `--fps`,
   `--tela`, `--vsync on|off`, `--resolucao`, `--proporcao`, `--texto`).
+
+Em **Controles**, escolha **Automático**, **PlayStation**, **Xbox** ou **Nintendo** para os ícones dentro do jogo. Atribua um comando do PS3 ao botão físico e clique em **Salvar**. Atribuir um comando já usado troca os dois botões entre si. **Restaurar padrão** e **Salvar** recuperam os comandos originais e os ícones automáticos. O launcher e o atalho de jogo direto usam o mesmo perfil. Abra **Controle completo** para conferir os botões e os indicadores de pressão dos analógicos de cada controle. **Texto do jogo** lista as traduções instaladas e o inglês original. No Windows, o jogo recebe o controle via XInput. Se o adaptador ocultar o modelo físico, selecione o layout manualmente.
+
+**Controles padrão.** No teclado, as setas acionam o direcional e o analógico esquerdo. Z/X/A/S correspondem a Cruz/Círculo/Quadrado/Triângulo, Q/W a L1/R1, 1/2 a L2/R2 e Enter/Tab a Start/Select. O teclado assume quando a janela do jogo está em primeiro plano e a primeira porta XInput está livre. No controle Xbox, A/B/X/Y correspondem a Cruz/Círculo/Quadrado/Triângulo.
 
 ### Problemas conhecidos
 

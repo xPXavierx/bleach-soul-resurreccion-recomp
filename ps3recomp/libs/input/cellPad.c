@@ -12,6 +12,7 @@
 
 #include <time.h>
 #include "cellPad.h"
+#include "pad_button_map.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -88,6 +89,39 @@ typedef struct {
     u8   press_l1;
     u8   press_r1;
 } PadHostState;
+
+static u8 s_button_dest[16];
+static int s_custom_buttons;
+#ifdef _WIN32
+/* Report hardware before the keyboard fallback marks port zero connected. */
+volatile LONG g_pad_hardware_port0;
+#endif
+
+/* Triggers carry analog pressure independently of their digital threshold. */
+static void pad_set_buttons(PadHostState* state, u16 physical, u8 left_trigger, u8 right_trigger)
+{
+    u16 buttons = physical;
+    u8 pressure[16];
+    if (s_custom_buttons) {
+        buttons = 0;
+        for (unsigned i = 0; i < 16; ++i) {
+            unsigned dest = s_button_dest[i];
+            int down = (physical >> i) & 1;
+            buttons |= (u16)(down << dest);
+            pressure[dest] = i == 8 ? left_trigger : i == 9 ? right_trigger : down ? 255 : 0;
+        }
+    } else {
+        for (unsigned i = 4; i < 16; ++i) pressure[i] = (physical & (1u << i)) ? 255 : 0;
+        pressure[8] = left_trigger; pressure[9] = right_trigger;
+    }
+    state->buttons = buttons;
+    state->press_up = pressure[4]; state->press_right = pressure[5];
+    state->press_down = pressure[6]; state->press_left = pressure[7];
+    state->trigger_l2 = pressure[8]; state->trigger_r2 = pressure[9];
+    state->press_l1 = pressure[10]; state->press_r1 = pressure[11];
+    state->press_triangle = pressure[12]; state->press_circle = pressure[13];
+    state->press_cross = pressure[14]; state->press_square = pressure[15];
+}
 
 static int           s_pad_initialized = 0;
 static u32           s_max_connect = 0;
@@ -268,8 +302,6 @@ static void pad_poll_xinput(void)
         if (gp->wButtons & XINPUT_GAMEPAD_A)              btns |= CELL_PAD_CTRL_CROSS;
         if (gp->wButtons & XINPUT_GAMEPAD_X)              btns |= CELL_PAD_CTRL_SQUARE;
 
-        s_host_state[i].buttons = btns;
-
         /* Analog sticks. PS3 Y axis is inverted vs XInput (up = 0). Reflect about
          * 128 (256 - x), NOT 255 - x: the latter turns a centered stick into 127,
          * whose bits (0x7F) alias SELECT+START and can make the guest self-exit.
@@ -279,21 +311,7 @@ static void pad_poll_xinput(void)
         s_host_state[i].analog_rx = pad_xinput_stick_to_u8(gp->sThumbRX, PAD_STICK_DEADZONE);
         s_host_state[i].analog_ry = (u8)(256 - pad_xinput_stick_to_u8(gp->sThumbRY, PAD_STICK_DEADZONE));
 
-        /* Triggers */
-        s_host_state[i].trigger_l2 = gp->bLeftTrigger;
-        s_host_state[i].trigger_r2 = gp->bRightTrigger;
-
-        /* Pressure-sensitive buttons: XInput has digital only, so 0 or 255 */
-        s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
-        s_host_state[i].press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? 255 : 0;
-        s_host_state[i].press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? 255 : 0;
-        s_host_state[i].press_right    = (btns & CELL_PAD_CTRL_RIGHT)    ? 255 : 0;
-        s_host_state[i].press_triangle = (btns & CELL_PAD_CTRL_TRIANGLE) ? 255 : 0;
-        s_host_state[i].press_circle   = (btns & CELL_PAD_CTRL_CIRCLE)   ? 255 : 0;
-        s_host_state[i].press_cross    = (btns & CELL_PAD_CTRL_CROSS)    ? 255 : 0;
-        s_host_state[i].press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? 255 : 0;
-        s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
-        s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
+        pad_set_buttons(&s_host_state[i], btns, gp->bLeftTrigger, gp->bRightTrigger);
     }
 }
 
@@ -395,29 +413,13 @@ static void pad_poll_sdl2(void)
         if (lt > 3000) btns |= CELL_PAD_CTRL_L2;
         if (rt > 3000) btns |= CELL_PAD_CTRL_R2;
 
-        s_host_state[i].buttons = btns;
-
         /* Analog sticks */
         s_host_state[i].analog_lx = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTX));
         s_host_state[i].analog_ly = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTY));
         s_host_state[i].analog_rx = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_RIGHTX));
         s_host_state[i].analog_ry = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_RIGHTY));
 
-        /* Triggers */
-        s_host_state[i].trigger_l2 = pad_sdl_trigger_to_u8(lt);
-        s_host_state[i].trigger_r2 = pad_sdl_trigger_to_u8(rt);
-
-        /* Pressure: SDL has digital buttons, so 0 or 255 */
-        s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
-        s_host_state[i].press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? 255 : 0;
-        s_host_state[i].press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? 255 : 0;
-        s_host_state[i].press_right    = (btns & CELL_PAD_CTRL_RIGHT)    ? 255 : 0;
-        s_host_state[i].press_triangle = (btns & CELL_PAD_CTRL_TRIANGLE) ? 255 : 0;
-        s_host_state[i].press_circle   = (btns & CELL_PAD_CTRL_CIRCLE)   ? 255 : 0;
-        s_host_state[i].press_cross    = (btns & CELL_PAD_CTRL_CROSS)    ? 255 : 0;
-        s_host_state[i].press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? 255 : 0;
-        s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
-        s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
+        pad_set_buttons(&s_host_state[i], btns, pad_sdl_trigger_to_u8(lt), pad_sdl_trigger_to_u8(rt));
     }
 }
 
@@ -504,6 +506,7 @@ static void pad_poll_backend(void)
     pad_poll_sdl2();
 #endif
 #ifdef _WIN32
+    InterlockedExchange(&g_pad_hardware_port0, s_host_state[0].connected);
     if (!s_host_state[0].connected) pad_poll_keyboard();
 #endif
 }
@@ -531,6 +534,7 @@ s32 cellPadInit(u32 max_connect)
     memset(s_port_setting, 0, sizeof(s_port_setting));
     memset(s_host_state, 0, sizeof(s_host_state));
 
+    s_custom_buttons = pad_parse_map(getenv("PAD_BUTTON_MAP"), s_button_dest);
     pad_init_backend();
 
     /* Do an initial poll to detect connected controllers */
@@ -854,7 +858,7 @@ skip_inject: ;
         data->button[CELL_PAD_BTN_OFFSET_PRESS_R1]       = hs->press_r1;
         data->button[CELL_PAD_BTN_OFFSET_PRESS_L2]       = hs->trigger_l2;
         data->button[CELL_PAD_BTN_OFFSET_PRESS_R2]       = hs->trigger_r2;
-        /* A button whose digital bit is set reads full pressure. Injected
+        /* Supply full pressure only when the source has no pressure value. Injected
          * input (PAD_FILE/PAD_SCRIPT/PAD_AUTOPRESS, keyboard) only sets the
          * digital bits, and the host values above zeroed any pressure it had
          * written -- so a title keying its menus off the pressure words (GH3,
@@ -873,7 +877,7 @@ skip_inject: ;
             { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x01, CELL_PAD_BTN_OFFSET_PRESS_L2 },
             { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x02, CELL_PAD_BTN_OFFSET_PRESS_R2 } };
         for (unsigned k = 0; k < sizeof pm / sizeof pm[0]; k++)
-            if ((data->button[pm[k].word] & pm[k].bit) && data->button[pm[k].off] < 255)
+            if ((data->button[pm[k].word] & pm[k].bit) && data->button[pm[k].off] == 0)
                 data->button[pm[k].off] = 255;
     }
 

@@ -16,11 +16,35 @@ static class Arte
 {
     static string Copia { get { return Path.Combine(Instalacao.Dados, "fundo.png"); } }
 
-    public static Image Fundo()
+    public static Image Fundo(bool lateral=false)
     {
-        try { if (File.Exists(Copia)) using (var s = new MemoryStream(File.ReadAllBytes(Copia))) return new Bitmap(Image.FromStream(s)); }
+        return FundoDoDump() ?? Desenhado(lateral);
+    }
+
+    public static Image FundoDoDump()
+    {
+        try {
+            if (File.Exists(Copia))
+                using (var s = File.OpenRead(Copia))
+                using (var fonte = Image.FromStream(s)) return new Bitmap(fonte);
+        }
         catch { }
-        return Desenhado();
+        return null;
+    }
+
+    // Crop coordinates are relative to the BLUS30769 PIC1 illustration.
+    // At taskbar sizes favour the eyes; on larger icons leave room for the hair.
+    public static Bitmap RostoIchigo(Image arte,int tamanho)
+    {
+        float lado=arte.Height*(tamanho<=32 ? .238f : .281f);
+        float x=arte.Width*.582f-lado/2, y=arte.Height*(tamanho<=32 ? .197f : .190f)-lado/2;
+        var bmp=new Bitmap(tamanho,tamanho,System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g=Graphics.FromImage(bmp)) {
+            g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode=PixelOffsetMode.Half;
+            g.DrawImage(arte,new Rectangle(0,0,tamanho,tamanho),x,y,lado,lado,GraphicsUnit.Pixel);
+        }
+        return bmp;
     }
 
     // Copies the dump's PIC1.PNG once. True when the art changed.
@@ -39,7 +63,7 @@ static class Arte
     }
 
     // Dark backdrop with a red slash and a blue edge, in the launcher's colours.
-    static Image Desenhado()
+    static Image Desenhado(bool lateral)
     {
         var b = new Bitmap(1280, 720);
         using (var g = Graphics.FromImage(b))
@@ -51,12 +75,12 @@ static class Arte
             using (var f = new LinearGradientBrush(new Rectangle(500, 0, 600, 720), Color.FromArgb(150, Tema.Vermelho), Color.FromArgb(20, Tema.Vermelho), 90f))
                 g.FillPolygon(f, corte);
             using (var p = new Pen(Color.FromArgb(160, Tema.Azul), 3f)) g.DrawLine(p, 600, 720, 1060, 0);
-            using (var fonte = new Font("Segoe UI Black", 54f, FontStyle.Bold))
+            using (var fonte = Tema.Fonte(54f,"Segoe UI Black",FontStyle.Bold))
             using (var t = new SolidBrush(Color.FromArgb(235, 235, 235)))
-                g.DrawString("BLEACH", fonte, t, 70, 150);
-            using (var fonte = new Font("Segoe UI Semibold", 26f))
+                g.DrawString("BLEACH", fonte, t, lateral ? 606 : 70, lateral ? 300 : 150);
+            using (var fonte = Tema.Fonte(26f,"Segoe UI Semibold",FontStyle.Regular))
             using (var t = new SolidBrush(Tema.VermelhoClaro))
-                g.DrawString("SOUL RESURRECCIÓN  ·  PC RECOMP", fonte, t, 76, 250);
+                g.DrawString("SOUL RESURRECCIÓN  ·  PC RECOMP", fonte, t, lateral ? 610 : 76, lateral ? 394 : 250);
         }
         return b;
     }
@@ -69,6 +93,95 @@ static class Tema
     public static readonly Color Azul = Color.FromArgb(70, 170, 245);
     public static readonly Color Texto = Color.FromArgb(240, 240, 240);
     public static readonly Color TextoApagado = Color.FromArgb(160, 160, 165);
+
+    public static FontFamily FamiliaDoJogo;
+    public static Font Fonte(float pontos,string alternativa,FontStyle estilo)
+    {
+        return FamiliaDoJogo==null ? new Font(alternativa,pontos,estilo) : new Font(FamiliaDoJogo,pontos,FontStyle.Regular);
+    }
+
+    // GDI TextRenderer cannot select a GDI+ private font. Measure and draw
+    // with the same engine so translated labels also fit narrow buttons.
+    public static void TextoCentralizado(Graphics g,string texto,Font fonte,RectangleF area,Color cor)
+    {
+        using (var formato=new StringFormat(StringFormat.GenericTypographic)) {
+            formato.Alignment=StringAlignment.Center;
+            formato.LineAlignment=StringAlignment.Center;
+            formato.FormatFlags|=StringFormatFlags.NoWrap;
+            float largura=g.MeasureString(texto,fonte,PointF.Empty,formato).Width;
+            float k=Math.Min(1,(area.Width-6)/Math.Max(1,largura));
+            if (k<=0) return;
+            using (var tinta=new SolidBrush(cor)) {
+                if (k>=1) g.DrawString(texto,fonte,tinta,area,formato);
+                else using (var menor=new Font(fonte.FontFamily,fonte.Size*k,fonte.Style,fonte.Unit))
+                    g.DrawString(texto,menor,tinta,area,formato);
+            }
+        }
+    }
+
+    // Gold Story-menu cursor, also used on the controller selection screen.
+    public static void CursorHistoria(Graphics g,float x,float meio,float k)
+    {
+        using (var ouro=new SolidBrush(Color.FromArgb(247,202,72)))
+        using (var tinta=new Pen(Color.FromArgb(49,39,18),k)) {
+            for (int i=0;i<2;i++) {
+                float px=x+7*i*k;
+                var ponta=new[]{new PointF(px,meio-7*k),new PointF(px+5*k,meio-7*k),
+                    new PointF(px+11*k,meio),new PointF(px+3*k,meio+7*k),
+                    new PointF(px-2*k,meio+7*k),new PointF(px+5*k,meio)};
+                g.FillPolygon(ouro,ponta); g.DrawPolygon(tinta,ponta);
+            }
+        }
+    }
+
+    public static void ComandoMenu(Graphics g,Rectangle bounds,string texto,Font fonte,
+        bool selecionado,bool sobre,bool principal,bool habilitado)
+    {
+        float k=g.DpiX/96f, w=bounds.Width, h=bounds.Height;
+        if (w<4*k || h<4*k) return;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+        float corte=(principal ? 13 : 6)*k, meio=h/2;
+        var area=new RectangleF(0,0,w,h);
+        var pontos=new[]{new PointF(corte,2*k),new PointF(w-k,k),
+            new PointF(w-corte,h-2*k),new PointF(k,h-k)};
+        bool destaque=(selecionado || principal) && habilitado;
+        if (destaque) {
+            // Bright paper and blue ink for the main action, a quieter blue
+            // selection for each saved setting. The cursor belongs to Play.
+            using (var tinta=new LinearGradientBrush(area,Color.White,Color.Black,0f)) {
+                tinta.InterpolationColors=principal ? new ColorBlend {
+                    Positions=new[]{0f,.23f,.65f,1f},Colors=new[]{Color.FromArgb(99,176,197),
+                        Color.FromArgb(217,244,249),Color.FromArgb(240,248,246),Color.FromArgb(84,170,201)}
+                } : new ColorBlend {
+                    Positions=new[]{0f,.48f,1f},Colors=new[]{Color.FromArgb(244,33,78,96),
+                        Color.FromArgb(242,26,59,72),Color.FromArgb(221,17,33,44)}
+                };
+                g.FillPolygon(tinta,pontos);
+            }
+            if (sobre)
+                using (var luz=new SolidBrush(Color.FromArgb(principal ? 48 : 26,217,248,255)))
+                    g.FillPolygon(luz,pontos);
+            using (var luz=new Pen(principal ? Color.White : Color.FromArgb(148,211,227),k)) {
+                g.DrawLine(luz,pontos[0],pontos[1]);
+                if (!principal) g.DrawLine(luz,pontos[0],pontos[3]);
+            }
+            using (var baseAzul=new Pen(Color.FromArgb(140,96,179,205),k))
+                g.DrawLine(baseAzul,pontos[3],pontos[2]);
+            if (principal) {
+                CursorHistoria(g,11*k,meio,.92f*k);
+                area.X+=17*k; area.Width-=21*k;
+            }
+        } else {
+            using (var tinta=new SolidBrush(sobre ? Color.FromArgb(200,43,58,65) : Color.FromArgb(90,9,12,17)))
+                g.FillPolygon(tinta,pontos);
+            using (var baseCinza=new Pen(Color.FromArgb(sobre ? 190 : 93,161,175,181),k))
+                g.DrawLine(baseCinza,pontos[3],pontos[2]);
+        }
+        var cor=destaque && principal ? Color.FromArgb(15,25,30) :
+            habilitado ? Color.WhiteSmoke : Color.FromArgb(151,153,157);
+        TextoCentralizado(g,texto,fonte,area,cor);
+    }
 
     public static GraphicsPath Arredondado(RectangleF r, float raio)
     {
@@ -87,6 +200,7 @@ static class Tema
 class Opcao : Control
 {
     public string Valor;
+    public bool EstiloMenu;
     bool selecionada, sobre;
     public bool Selecionada { get { return selecionada; } set { selecionada = value; Invalidate(); } }
 
@@ -105,6 +219,10 @@ class Opcao : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        if (EstiloMenu) {
+            Tema.ComandoMenu(g,ClientRectangle,Text,Font,selecionada,sobre,false,Enabled);
+            return;
+        }
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 4f);
@@ -123,6 +241,10 @@ class Opcao : Control
         }
         if (selecionada)
             using (var b = new SolidBrush(Tema.Azul)) g.FillRectangle(b, 10, Height - 3, Width - 20, 2.5f);
+        if (Tema.FamiliaDoJogo!=null) {
+            Tema.TextoCentralizado(g,Text,Font,new RectangleF(0,0,Width,Height-3),selecionada || sobre ? Color.White : Tema.Texto);
+            return;
+        }
         // A longer translation shrinks to fit the pill instead of being cut.
         Font fonte = Font; bool propria = false;
         int largura = TextRenderer.MeasureText(Text, Font).Width, livre = Width - 10;
@@ -161,6 +283,7 @@ class Grupo
 class BotaoJogar : Control
 {
     bool sobre, pressionado;
+    public bool EstiloMenu;
     public BotaoJogar()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
@@ -176,6 +299,13 @@ class BotaoJogar : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        if (EstiloMenu) {
+            var salvo=g.Save();
+            if (pressionado) g.TranslateTransform(0,g.DpiY/96f);
+            Tema.ComandoMenu(g,ClientRectangle,Text,Font,false,sobre,true,Enabled);
+            g.Restore(salvo);
+            return;
+        }
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new RectangleF(3, 3, Width - 7, Height - 7);
         using (var glow = Tema.Arredondado(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 11))
@@ -187,6 +317,10 @@ class BotaoJogar : Control
             Color base_ = Enabled ? Color.FromArgb(150, 10, 18) : Color.FromArgb(60, 45, 48);
             using (var b = new LinearGradientBrush(r, topo, base_, 90f)) g.FillPath(b, path);
             using (var pen = new Pen(Color.FromArgb(120, 255, 255, 255), 1f)) g.DrawPath(pen, path);
+        }
+        if (Tema.FamiliaDoJogo!=null) {
+            Tema.TextoCentralizado(g,Text,Font,r,Enabled ? Color.White : Color.FromArgb(170,170,170));
+            return;
         }
         TextRenderer.DrawText(g, Text, Font, Rectangle.Round(r), Enabled ? Color.White : Color.FromArgb(170, 170, 170),
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);

@@ -1,4 +1,4 @@
-// Game text translations (launcher only). The install folder carries traducao\<pt|fr|es>.json: per .spk,
+// Game text translations (launcher only). The install folder carries traducao\<language-tag>.json: per .spk,
 // [id, hash of the original string, translated text], never the game's own text or files. Before
 // the game starts, the .spk files it touches are rebuilt from the player's own dump into the data
 // folder, and the recomp serves them in place of the disc's (PS3_VFS_OVERLAY). Same layout as
@@ -7,17 +7,53 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 
 static class Traducao
 {
-    // The game's text languages besides English (the disc's own).
-    public static readonly string[] Idiomas = { "pt", "fr", "es" };
-    static string Pacote(string idioma) { return Path.Combine(Instalacao.Pasta, "traducao", idioma + ".json"); }
-    public static bool Disponivel(string idioma) { return Array.IndexOf(Idiomas, idioma) >= 0 && File.Exists(Pacote(idioma)); }
-    public static bool AlgumDisponivel { get { foreach (var i in Idiomas) if (Disponivel(i)) return true; return false; } }
+    // Packs use language tags as filenames. "pt" is the original Brazilian
+    // Portuguese pack; ptbr.json was a partial development export.
+    static readonly Regex Codigo=new Regex(@"\A[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*\z");
+    static string Pasta { get { return Path.Combine(Instalacao.Pasta,"traducao"); } }
+    static string Pacote(string idioma) { return Path.Combine(Pasta,idioma+".json"); }
+    public static bool Disponivel(string idioma)
+    {
+        return !String.IsNullOrEmpty(idioma) && Codigo.IsMatch(idioma) && idioma!="en" && File.Exists(Pacote(idioma));
+    }
+
+    public sealed class Idioma
+    {
+        public readonly string Codigo, Nome;
+        public Idioma(string codigo)
+        {
+            Codigo=codigo;
+            try {
+                var cultura=CultureInfo.GetCultureInfo(codigo=="pt" ? "pt-BR" : codigo);
+                string nome=cultura.NativeName;
+                Nome=cultura.TextInfo.ToUpper(nome.Substring(0,1))+nome.Substring(1);
+            } catch (CultureNotFoundException) { Nome=codigo; }
+        }
+        public override string ToString() { return Nome; }
+    }
+
+    public static List<Idioma> Instalados()
+    {
+        var lista=new List<Idioma>();
+        if (Directory.Exists(Pasta)) {
+            foreach (string f in Directory.GetFiles(Pasta,"*.json")) {
+                string code=Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
+                if (code=="pt-br" && Disponivel("pt")) continue;
+                if (Disponivel(code)) lista.Add(new Idioma(code));
+            }
+        }
+        lista.Sort((a,b)=>StringComparer.OrdinalIgnoreCase.Compare(a.Nome,b.Nome));
+        lista.Insert(0,new Idioma("en"));
+        return lista;
+    }
     static string Overlay(string idioma) { return Path.Combine(Instalacao.Dados, "traducao", idioma); }
 
     // The overlay root for the game (built or reused), or null to run in English. Never throws:

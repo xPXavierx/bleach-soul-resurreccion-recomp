@@ -145,8 +145,9 @@ def install_geometry_resident(source,raw):
         helpers+=f'static void bleach_resident_run_{i}(spu_context* ctx){{\n'+block+'\n}\n'
     def replace(m):
         i=unique.index(m[0])
-        return (f'        if (!bleach_geometry_resident_try(ctx,bleach_resident_run_{i},bleach_resident_between,bleach_resident_reference))\n'
-            +f'            bleach_resident_run_{i}(ctx);')
+        return (f'        {{ int resident=bleach_geometry_resident_try(ctx,bleach_resident_run_{i},bleach_resident_between,bleach_resident_reference,job_de1065fcb7151ac3_spu_func_000065D0);\n'
+            +'          if(resident==2){ctx->pc=0x4DC;g_spu_trampoline_fn=job_de1065fcb7151ac3_spu_func_000004DC;return;}\n'
+            +f'          if(!resident)bleach_resident_run_{i}(ctx); }}')
     source=pattern.sub(replace,source)
     marker='#include "spu_helpers.h"\n'
     if source.count(marker)!=1:raise ValueError('Missing helper insertion point')

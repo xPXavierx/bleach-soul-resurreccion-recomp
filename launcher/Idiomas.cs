@@ -34,12 +34,46 @@ static class L
     static readonly Dictionary<string, string[]> Textos = new Dictionary<string, string[]>
     {
         // launcher
+        { "controles", new[] { "Controls", "Controles", "Commandes", "Controles" } },
+        { "layout_pad", new[] { "In-game button icons", "Ícones de botão no jogo", "Icônes des boutons en jeu", "Iconos de botones en el juego" } },
+        { "pad_layout", new[] { "Icon layout", "Layout dos ícones", "Disposition des icônes", "Diseño de iconos" } },
+        { "pad_completo", new[] { "Full layout", "Controle completo", "Vue complète", "Mando completo" } },
+        { "pad_ombros", new[] { "Triggers and bumpers", "Gatilhos e ombros", "Gâchettes et boutons supérieurs", "Gatillos y botones superiores" } },
+        { "pad_centro", new[] { "Center buttons", "Botões centrais", "Boutons centraux", "Botones centrales" } },
+        { "pad_frente", new[] { "Face buttons", "Botões de face", "Boutons de façade", "Botones frontales" } },
+        { "pad_direcional", new[] { "D-pad", "Direcional", "Croix directionnelle", "Cruceta" } },
+        { "pad_esquerdo", new[] { "Left stick", "Analógico esquerdo", "Stick gauche", "Stick izquierdo" } },
+        { "pad_direito", new[] { "Right stick", "Analógico direito", "Stick droit", "Stick derecho" } },
+        { "pad_indicacoes", new[] { "In-game prompts", "Indicações no jogo", "Indications en jeu", "Indicaciones del juego" } },
+        { "pad_alternados", new[] { "Stick press", "Pressão no analógico", "Pression sur le stick", "Pulsación del stick" } },
+        { "pad_eixo_h", new[] { "Horizontal", "Horizontal", "Horizontal", "Horizontal" } },
+        { "pad_eixo_v", new[] { "Vertical", "Vertical", "Vertical", "Vertical" } },
+        { "pad_remap", new[] { "Button mapping", "Remapeamento", "Affectation des boutons", "Asignación de botones" } },
+        { "pad_deteccao", new[] { "The game matches the icons to your controller.", "O jogo escolhe os ícones conforme o controle conectado.", "Le jeu adapte les icônes à la manette connectée.", "El juego adapta los iconos al mando conectado." } },
+        { "pad_guia", new[] { "Keyboard guide", "Guia do teclado", "Guide du clavier", "Guía del teclado" } },
+        { "pad_confirmar", new[] { "Confirm", "Confirmar", "Confirmer", "Confirmar" } },
+        { "pad_voltar", new[] { "Back", "Voltar", "Retour", "Volver" } },
+        { "pad_opcoes", new[] { "Options", "Opções", "Options", "Opciones" } },
+        { "pad_auto", new[] { "Automatic", "Automático", "Automatique", "Automático" } },
+        { "pad_fisico", new[] { "Controller button", "Botão do controle", "Bouton de la manette", "Botón del mando" } },
+        { "pad_jogo", new[] { "PS3 command", "Comando do PS3", "Commande PS3", "Comando de PS3" } },
+        { "pad_troca", new[] { "Choosing an assigned command swaps the two buttons.", "Escolher um comando já atribuído troca os dois botões entre si.", "Choisir une commande déjà attribuée échange les deux boutons.", "Elegir un comando asignado intercambia los dos botones." } },
+        { "pad_padrao", new[] { "Restore defaults", "Restaurar padrão", "Par défaut", "Restaurar valores" } },
+        { "pad_salvar", new[] { "Save", "Salvar", "Enregistrer", "Guardar" } },
+        { "pad_teclado", new[] { "Keyboard", "Teclado", "Clavier", "Teclado" } },
+        { "guia_controles", new[] {
+            "Keyboard\nArrows — D-pad and left stick\nZ / X / A / S — Cross / Circle / Square / Triangle\nQ / W — L1 / R1\n1 / 2 — L2 / R2\nEnter / Tab — Start / Select\n\nTo play with the keyboard, focus the game window and disconnect any XInput controller on port 1.",
+            "Teclado\nSetas — direcional e analógico esquerdo\nZ / X / A / S — Cruz / Círculo / Quadrado / Triângulo\nQ / W — L1 / R1\n1 / 2 — L2 / R2\nEnter / Tab — Start / Select\n\nPara jogar pelo teclado, deixe a janela do jogo em primeiro plano e desconecte o controle XInput da porta 1.",
+            "Clavier\nFlèches — croix directionnelle et stick gauche\nZ / X / A / S — Croix / Rond / Carré / Triangle\nQ / W — L1 / R1\n1 / 2 — L2 / R2\nEntrée / Tab — Start / Select\n\nPour jouer au clavier, placez la fenêtre du jeu au premier plan et déconnectez la manette XInput du port 1.",
+            "Teclado\nFlechas — cruceta y stick izquierdo\nZ / X / A / S — Cruz / Círculo / Cuadrado / Triángulo\nQ / W — L1 / R1\n1 / 2 — L2 / R2\nIntro / Tab — Start / Select\n\nPara jugar con el teclado, pon la ventana del juego en primer plano y desconecta el mando XInput del puerto 1." } },
         { "resolucao", new[] { "RESOLUTION", "RESOLUÇÃO", "RÉSOLUTION", "RESOLUCIÓN" } },
         { "fps", new[] { "FPS", "FPS", "FPS", "FPS" } },
         { "modo_tela", new[] { "DISPLAY MODE", "MODO DE TELA", "MODE D'AFFICHAGE", "MODO DE PANTALLA" } },
         { "sem_borda", new[] { "Borderless", "Sem borda", "Sans bordure", "Sin bordes" } },
         { "janela", new[] { "Windowed", "Janela", "Fenêtré", "Ventana" } },
         { "vsync", new[] { "V-SYNC", "V-SYNC", "V-SYNC", "V-SYNC" } },
+        { "resposta_sim", new[] { "Yes", "Sim", "Oui", "Sí" } },
+        { "resposta_nao", new[] { "No", "Não", "Non", "No" } },
         { "sim", new[] { "On", "Sim", "Oui", "Sí" } },
         { "nao", new[] { "Off", "Não", "Non", "No" } },
         { "proporcao", new[] { "ASPECT RATIO (EXPERIMENTAL)", "PROPORÇÃO (EXPERIMENTAL)", "FORMAT (EXPÉRIMENTAL)", "FORMATO (EXPERIMENTAL)" } },
@@ -106,10 +140,15 @@ static class L
         { "detalhes_em", new[] { "\n\nDetails in ", "\n\nDetalhes em ", "\n\nDétails dans ", "\n\nDetalles en " } },
         // core
         { "eboot_versao", new[] {
-            "That dump's EBOOT.BIN is from another version of the game. This recomp was made from the original BLUS30769 release (no update).",
-            "O EBOOT.BIN desse dump é de outra versão do jogo. Este recomp foi feito a partir da versão BLUS30769 original (sem atualização).",
-            "L'EBOOT.BIN de ce dump provient d'une autre version du jeu. Ce recomp a été fait à partir de la version BLUS30769 d'origine (sans mise à jour).",
-            "El EBOOT.BIN de ese dump es de otra versión del juego. Este recomp se hizo a partir de la versión BLUS30769 original (sin actualización)." } },
+            "The selected EBOOT.BIN differs from the BLUS30769 executable used for this recomp.",
+            "O EBOOT.BIN selecionado difere do executável BLUS30769 usado neste recomp.",
+            "Le fichier EBOOT.BIN sélectionné diffère de l’exécutable BLUS30769 utilisé pour cette recompilation.",
+            "El EBOOT.BIN seleccionado difiere del ejecutable BLUS30769 usado para esta recompilación." } },
+        { "eboot_hashes", new[] {
+            "SHA-256 (your file)\n{0}\n\nSHA-256 (expected)\n{1}\n\nPress Ctrl+C to copy these details.",
+            "SHA-256 (seu arquivo)\n{0}\n\nSHA-256 (esperado)\n{1}\n\nPressione Ctrl+C para copiar os detalhes.",
+            "SHA-256 (votre fichier)\n{0}\n\nSHA-256 (attendu)\n{1}\n\nAppuyez sur Ctrl+C pour copier ces informations.",
+            "SHA-256 (tu archivo)\n{0}\n\nSHA-256 (esperado)\n{1}\n\nPulsa Ctrl+C para copiar los detalles." } },
         { "sem_rpcs3", new[] { "The RPCS3 that comes with the game was not found (rpcs3 folder). Reinstall the game.",
                                "O RPCS3 que acompanha o jogo não foi encontrado (pasta rpcs3). Reinstale o jogo.",
                                "Le RPCS3 fourni avec le jeu est introuvable (dossier rpcs3). Réinstallez le jeu.",
@@ -148,7 +187,7 @@ static class L
             "  --vsync on|off                          V-Sync (off: no wait for the monitor, may tear)\r\n" +
             "  --resolution 720p|1080p|1440p|4K       internal resolution\r\n" +
             "  --aspect auto|16:9|21:9|32:9            picture shape, experimental (ultrawide: wider view, HUD and menus fill the screen)\r\n" +
-            "  --text en|br|fr|es                      the game's text: English, Brazilian Portuguese, French, Spanish\r\n\r\n" +
+            "  --text <code>                           game text: en or an installed translation code (e.g. pt)\r\n\r\n" +
             "Example: --play --fps 60 --display borderless --resolution 1440p\r\n" +
             "Anything not given uses the launcher's last settings.\r\n",
             "Estes atalhos abrem o jogo direto, sem passar pelo launcher.\r\n\r\n" +
@@ -159,7 +198,7 @@ static class L
             "  --vsync on|off                          V-Sync (off: sem esperar o monitor, pode haver tearing)\r\n" +
             "  --resolucao 720p|1080p|1440p|4K         resolução interna\r\n" +
             "  --proporcao auto|16:9|21:9|32:9         formato da imagem, experimental (ultrawide: visão mais larga, HUD e menus preenchem a tela)\r\n" +
-            "  --texto en|br|fr|es                     texto do jogo: inglês, português do Brasil, francês, espanhol\r\n\r\n" +
+            "  --texto <código>                        texto do jogo: en ou o código de uma tradução instalada (ex. pt)\r\n\r\n" +
             "Exemplo: --jogar --fps 60 --tela semborda --resolucao 1440p\r\n" +
             "O que não for informado usa a última configuração do launcher.\r\n",
             "Ces raccourcis lancent le jeu directement, sans passer par le launcher.\r\n\r\n" +
@@ -170,7 +209,7 @@ static class L
             "  --vsync on|off                          V-Sync (off : sans attendre l'écran, déchirement possible)\r\n" +
             "  --resolution 720p|1080p|1440p|4K       résolution interne\r\n" +
             "  --aspect auto|16:9|21:9|32:9            format de l'image, expérimental (ultrawide : vue plus large, HUD et menus sur tout l'écran)\r\n" +
-            "  --text en|br|fr|es                      texte du jeu : anglais, portugais du Brésil, français, espagnol\r\n\r\n" +
+            "  --text <code>                           texte du jeu : en ou le code d’une traduction installée (ex. fr)\r\n\r\n" +
             "Exemple : --play --fps 60 --display borderless --resolution 1440p\r\n" +
             "Ce qui n'est pas indiqué reprend les derniers réglages du launcher.\r\n",
             "Estos accesos directos abren el juego directamente, sin pasar por el launcher.\r\n\r\n" +
@@ -181,7 +220,7 @@ static class L
             "  --vsync on|off                          V-Sync (off: sin esperar al monitor, puede haber tearing)\r\n" +
             "  --resolution 720p|1080p|1440p|4K       resolución interna\r\n" +
             "  --aspect auto|16:9|21:9|32:9            formato de la imagen, experimental (ultrawide: vista más amplia, HUD y menús llenan la pantalla)\r\n" +
-            "  --text en|br|fr|es                      texto del juego: inglés, portugués de Brasil, francés, español\r\n\r\n" +
+            "  --text <código>                         texto del juego: en o el código de una traducción instalada (p. ej. es)\r\n\r\n" +
             "Ejemplo: --play --fps 60 --display borderless --resolution 1440p\r\n" +
             "Lo que no se indique usa la última configuración del launcher.\r\n" } },
         // installer

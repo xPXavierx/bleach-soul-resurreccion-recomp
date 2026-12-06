@@ -129,6 +129,7 @@ static volatile long g_ld_ps1_vram_ready = 0;
 #include <dxgi1_5.h>
 #include <d3dcompiler.h>
 #include "rsx_vertex_formats.h"
+#include "bleach_pad_prompts.h"
 #include <sys/stat.h>
 
 #pragma comment(lib, "d3d12.lib")
@@ -194,10 +195,13 @@ extern volatile unsigned long long g_yz_auto_start_tick;
 #define SRV_HOST_IMAGE_BASE (SRV_VIEW_CACHE_BASE + LD_VIEW_CACHE_CAP)
 /* A full-scale surface seen at its guest size by reduced passes (surface_logical_view). */
 #define SRV_LOGICAL_VIEW_BASE (SRV_HOST_IMAGE_BASE + 2)
-#define SRV_CPU_HEAP_SLOTS (SRV_LOGICAL_VIEW_BASE + MAX_SURFACES)
+#define SRV_PROMPT_SOURCE  (SRV_LOGICAL_VIEW_BASE + MAX_SURFACES)
+#define SRV_PROMPT_COMMON (SRV_PROMPT_SOURCE + 1)
+#define SRV_CPU_HEAP_SLOTS (SRV_PROMPT_COMMON + 1)
 #define RTV_HOST_IMAGE_BASE (LD_SWAP_BUFFERS + 2 * MAX_SURFACES)
 #define RTV_LOGICAL_VIEW_BASE (RTV_HOST_IMAGE_BASE + 2)
 #define RTV_VIEW_CACHE_BASE (RTV_LOGICAL_VIEW_BASE + MAX_SURFACES)   /* box-reduced surface views */
+#define RTV_PROMPT_ATLAS (RTV_VIEW_CACHE_BASE + LD_VIEW_CACHE_CAP)
 #define SRV_TABLE_SIZE   16
 #define SRV_RING_TABLES  4096
 
@@ -298,6 +302,7 @@ typedef struct {
 typedef struct {
     u32 location, offset, format, width, height, pitch, remap;
     u32 cubemap, mipmaps, dimension;
+    int prompt_atlas, prompt_family;
     rsx_source_snapshot source;
     uint64_t source_epoch;
     ID3D12Resource* tex;
@@ -2502,7 +2507,7 @@ static u64 texture_content_hash(const rsx_dsp_texture* t, int* readable)
     return hash;
 }
 
-static ID3D12Resource* decode_guest_texture(const rsx_dsp_texture* t, u32 remap)
+static ID3D12Resource* decode_guest_texture(const rsx_dsp_texture* t, u32 remap, const u8* override)
 {
     const u32 base_fmt = t->format & TEX_FMT_BASE_MASK & ~(u32)TEX_FMT_UNNORM;
     const int linear = (t->format & TEX_FMT_LINEAR) != 0;
@@ -2531,7 +2536,7 @@ static ID3D12Resource* decode_guest_texture(const rsx_dsp_texture* t, u32 remap)
                                                            : DXGI_FORMAT_BC3_UNORM;
         const u32 block = base_fmt == TEX_FMT_DXT1 ? 8 : 16;
         const u32 total = texture_source_span(t);
-        const u8* src = guest_ptr(t->location, t->offset, total);
+        const u8* src = override ? override : guest_ptr(t->location, t->offset, total);
         if (!src) return NULL;
         if (t->cubemap) {
             n_mips = 1;
@@ -2593,7 +2598,7 @@ static ID3D12Resource* decode_guest_texture(const rsx_dsp_texture* t, u32 remap)
     }
     if (!linear && ((w & (w - 1)) || (h & (h - 1)))) return NULL;
     const u32 span = texture_source_span(t);
-    const u8* src = guest_ptr(t->location, t->offset, span);
+    const u8* src = override ? override : guest_ptr(t->location, t->offset, span);
     if (!src) return NULL;
 
     if (t->cubemap) {
@@ -2750,14 +2755,36 @@ static ID3D12Resource* decode_guest_texture(const rsx_dsp_texture* t, u32 remap)
     return resource;
 }
 
+/* Defined alongside ld_transfer_image, which reconstructs the rest of the sheet. */
+static ID3D12Resource* ld_prompt_texture(ID3D12Resource* original, const rsx_dsp_texture* t,
+                                        int atlas, int family, u32 remap);
+
 static ID3D12Resource* decode_guest_texture_profiled(
-    const rsx_dsp_texture* texture, u32 remap)
+    const rsx_dsp_texture* texture, u32 remap, int atlas, int family)
 {
 #if defined(YZ_PERF_PROFILE)
     const LONGLONG begin = ld_profile_qpc();
     g_ld_profile.total.texture_decode_calls++;
 #endif
-    ID3D12Resource* result = decode_guest_texture(texture, remap);
+    ID3D12Resource* result = decode_guest_texture(texture, remap, NULL);
+    if (atlas && result) {
+        ID3D12Resource* hd = ld_prompt_texture(result, texture, atlas, family, remap);
+        if (hd) {
+            retire_texture(result);
+            result = hd;
+        } else {
+            /* A small upload heap or a texel-addressed binding can still use
+             * the ordinary RSX-sized prompts with the correct button layout. */
+            u32 span = texture_source_span(texture);
+            u8* patched = prompt_source(atlas, family,
+                guest_ptr(texture->location, texture->offset, span), span);
+            if (patched) {
+                ID3D12Resource* low = decode_guest_texture(texture, remap, patched);
+                if (low) { retire_texture(result); result = low; }
+                free(patched);
+            }
+        }
+    }
 #if defined(YZ_PERF_PROFILE)
     g_ld_profile.total.texture_decode_qpc +=
         (u64)(ld_profile_qpc() - begin);
@@ -2806,9 +2833,9 @@ static void write_texture_srv(u32 index, const texcache_t* entry)
             mapping[out] = op == 0 ? 4 : op == 1 ? 5 : sel2d3d[sel];
         }
         D3D12_SHADER_RESOURCE_VIEW_DESC desc = {0};
-        desc.Format = base_fmt == TEX_FMT_DXT1 ? DXGI_FORMAT_BC1_UNORM
-                    : base_fmt == TEX_FMT_DXT23 ? DXGI_FORMAT_BC2_UNORM
-                                                : DXGI_FORMAT_BC3_UNORM;
+        D3D12_RESOURCE_DESC rd;
+        entry->tex->lpVtbl->GetDesc(entry->tex, &rd);
+        desc.Format = rd.Format; /* BCn or the RGBA high-resolution UI sheet */
         desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         desc.Shader4ComponentMapping = mapping[0] | (mapping[1] << 3) |
                                        (mapping[2] << 6) | (mapping[3] << 9) |
@@ -2891,7 +2918,9 @@ static u32 texture_srv_slot(const rsx_dsp_texture* t)
             entry->remap != remap || entry->cubemap != t->cubemap ||
             entry->mipmaps != t->mipmaps || entry->dimension != t->dimension)
             continue;
-        if (refresh_enabled && entry->tex &&
+        const int family = entry->prompt_atlas ? prompt_family_now(g_ld_frames) : 0;
+        const int layout_changed = entry->prompt_atlas && family != entry->prompt_family;
+        if ((refresh_enabled || layout_changed) && entry->tex &&
             entry->last_hash_frame != g_ld_frames) {
             int readable = 1;
             uint64_t source_epoch = entry->source_epoch;
@@ -2943,13 +2972,17 @@ static u32 texture_srv_slot(const rsx_dsp_texture* t)
                               t->pitch);
               } }
             entry->last_hash_frame = g_ld_frames;
-            if (readable && (source_changed > 0 || hash != entry->content_hash)) {
+            if (readable && (source_changed > 0 || hash != entry->content_hash || layout_changed)) {
                 rsx_source_snapshot source = ld_capture_source(t);
+                int atlas = prompt_atlas_id(hash);
+                int next_family = atlas ? prompt_family_now(g_ld_frames) : 0;
                 ID3D12Resource* replacement =
-                    decode_guest_texture_profiled(t, remap);
+                    decode_guest_texture_profiled(t, remap, atlas, next_family);
                 if (replacement) {
                     ID3D12Resource* old = entry->tex;
                     entry->tex = replacement;
+                    entry->prompt_atlas = atlas;
+                    entry->prompt_family = next_family;
                     entry->content_hash = hash;
                     entry->source_epoch = source_epoch;
                     rsx_source_release(&entry->source, &g_ld_source_bytes);
@@ -3026,7 +3059,9 @@ static u32 texture_srv_slot(const rsx_dsp_texture* t)
         int readable = 0;
         replacement.content_hash = texture_content_hash(t, &readable);
     }
-    replacement.tex = decode_guest_texture_profiled(t, remap);
+    replacement.prompt_atlas = prompt_atlas_id(replacement.content_hash);
+    replacement.prompt_family = replacement.prompt_atlas ? prompt_family_now(g_ld_frames) : 0;
+    replacement.tex = decode_guest_texture_profiled(t, remap, replacement.prompt_atlas, replacement.prompt_family);
     if (replacement.tex) {
         texcache_t* entry = &g.textures[index];
         if (evicted)
@@ -4060,13 +4095,15 @@ static int ld_downsample(u32 si, u32 sx, u32 sy, u32 k,
  * One root signature, one PSO per destination format (cached). */
 static ID3D12RootSignature* g_sblit_rs;
 static struct { DXGI_FORMAT fmt; ID3D12PipelineState* pso; } g_sblit_pso[4];
+static ID3D12PipelineState* g_prompt_art_pso;
 
-static ID3D12PipelineState* ld_scaled_blit_pso(DXGI_FORMAT fmt)
+static ID3D12PipelineState* ld_scaled_blit_pso(DXGI_FORMAT fmt, int original_art)
 {
-    for (int i = 0; i < 4; i++)
+    if (original_art && g_prompt_art_pso) return g_prompt_art_pso;
+    for (int i = 0; !original_art && i < 4; i++)
         if (g_sblit_pso[i].pso && g_sblit_pso[i].fmt == fmt) return g_sblit_pso[i].pso;
     static const char src[] =
-        "cbuffer C : register(b0) { float4 r; };\n"
+        "cbuffer C : register(b0) { float4 r; float4 sprite; };\n"
         "Texture2D t0 : register(t0);\n"
         "SamplerState s0 : register(s0);\n"
         "struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };\n"
@@ -4074,15 +4111,28 @@ static ID3D12PipelineState* ld_scaled_blit_pso(DXGI_FORMAT fmt)
         "    V o; float2 q = float2((id << 1) & 2, id & 2);\n"
         "    o.p = float4(q * float2(2, -2) + float2(-1, 1), 0, 1);\n"
         "    o.uv = r.xy + (r.zw - r.xy) * q; return o; }\n"
-        "float4 ps(V i) : SV_Target { return t0.SampleLevel(s0, i.uv, 0); }\n";
+        "float4 ps(V i) : SV_Target { return t0.SampleLevel(s0, i.uv, 0); }\n"
+        // Catmull-Rom on the original RGBA texels, in premultiplied alpha.
+        // Clamp the taps to this sprite so neighboring buttons cannot bleed in.
+        "float4 weights(float f) { float s=f*f, c=s*f; return float4("
+        "-.5*f+s-.5*c, 1-2.5*s+1.5*c, .5*f+2*s-1.5*c, -.5*s+.5*c); }\n"
+        "float4 art(V i) : SV_Target { uint w,h; t0.GetDimensions(w,h); float2 size=float2(w,h);"
+        "float2 pos=i.uv*size-.5; int2 base=int2(floor(pos));"
+        "if(any(i.uv<sprite.xy)||any(i.uv>=sprite.zw)) return 0;"
+        "int2 lo=int2(round(sprite.xy*size)), hi=int2(round(sprite.zw*size))-1;"
+        "float4 a=weights(frac(pos.x)), b=weights(frac(pos.y)), sum=0;"
+        "[unroll] for(int y=0;y<4;y++) [unroll] for(int x=0;x<4;x++){"
+        "float4 t=t0.Load(int3(clamp(base+int2(x-1,y-1),lo,hi),0));"
+        "sum+=float4(t.rgb*t.a,t.a)*a[x]*b[y]; }"
+        "return sum.a>0.0001 ? saturate(float4(sum.rgb/sum.a,sum.a)) : 0; }\n";
     if (!g_sblit_rs) {
         D3D12_DESCRIPTOR_RANGE range = {0};
         range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         range.NumDescriptors = 1;
         D3D12_ROOT_PARAMETER p[2] = {0};
         p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        p[0].Constants.Num32BitValues = 4;
-        p[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+        p[0].Constants.Num32BitValues = 8;
+        p[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
         p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         p[1].DescriptorTable.NumDescriptorRanges = 1;
         p[1].DescriptorTable.pDescriptorRanges = &range;
@@ -4107,7 +4157,7 @@ static ID3D12PipelineState* ld_scaled_blit_pso(DXGI_FORMAT fmt)
     }
     ID3DBlob* vs = NULL; ID3DBlob* ps = NULL; ID3DBlob* err = NULL;
     if (FAILED(D3DCompile(src, sizeof(src) - 1u, "scaled_blit", NULL, NULL, "vs", "vs_5_0", 0, 0, &vs, &err)) ||
-        FAILED(D3DCompile(src, sizeof(src) - 1u, "scaled_blit", NULL, NULL, "ps", "ps_5_0", 0, 0, &ps, &err))) {
+        FAILED(D3DCompile(src, sizeof(src) - 1u, "scaled_blit", NULL, NULL, original_art ? "art" : "ps", "ps_5_0", 0, 0, &ps, &err))) {
         fprintf(stderr, "[scaled-blit] shader compile failed: %s\n",
                 err ? (const char*)err->lpVtbl->GetBufferPointer(err) : "?");
         if (err) err->lpVtbl->Release(err);
@@ -4131,12 +4181,14 @@ static ID3D12PipelineState* ld_scaled_blit_pso(DXGI_FORMAT fmt)
     HRESULT hr = g.dev->lpVtbl->CreateGraphicsPipelineState(g.dev, &pd, &IID_ID3D12PipelineState, (void**)&pso);
     vs->lpVtbl->Release(vs); ps->lpVtbl->Release(ps);
     if (FAILED(hr)) { fprintf(stderr, "[scaled-blit] PSO failed hr=0x%08lX\n", (unsigned long)hr); return NULL; }
+    if (original_art) { g_prompt_art_pso = pso; return pso; }
     for (int i = 0; i < 4; i++)
         if (!g_sblit_pso[i].pso) { g_sblit_pso[i].fmt = fmt; g_sblit_pso[i].pso = pso; break; }
     return pso;
 }
 
 #include "rsx_live_image_transfer.h"
+#include "bleach_pad_texture.h"
 
 /* Guest rectangles enter in logical texels; only the destination raster
  * rectangle is converted. Normalized source UVs are resolution independent. */
@@ -10443,7 +10495,7 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
     /* RTV heap: [0..1] backbuffers, [2..] surface cache */
     D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-    hd.NumDescriptors = RTV_VIEW_CACHE_BASE + LD_VIEW_CACHE_CAP;
+    hd.NumDescriptors = RTV_PROMPT_ATLAS + 1;
     g.dev->lpVtbl->CreateDescriptorHeap(g.dev, &hd, &IID_ID3D12DescriptorHeap, (void**)&g.rtv_heap);
     g.rtv_step = g.dev->lpVtbl->GetDescriptorHandleIncrementSize(g.dev, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     for (u32 i = 0; i < LD_SWAP_BUFFERS; i++) {
@@ -12797,6 +12849,7 @@ void rsx_live_draw_shutdown(void)
         g_sblit_pso[i].pso = NULL;
         g_sblit_pso[i].fmt = DXGI_FORMAT_UNKNOWN;
     }
+    if (g_prompt_art_pso) { g_prompt_art_pso->lpVtbl->Release(g_prompt_art_pso); g_prompt_art_pso = NULL; }
     if (g_sblit_rs) { g_sblit_rs->lpVtbl->Release(g_sblit_rs); g_sblit_rs = NULL; }
     if (g.depth_snapshot_rootsig)
         g.depth_snapshot_rootsig->lpVtbl->Release(
