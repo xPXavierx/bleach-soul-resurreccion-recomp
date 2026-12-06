@@ -80,6 +80,12 @@ jobs:
             --source source --source-commit $env:SOURCE_COMMIT --recipe-commit $recipeCommit `
             --tools tools --work build --saida dist *>&1 | Tee-Object -FilePath dist/build.log
           if ($LASTEXITCODE) { throw 'Installer build failed' }
+      - name: Verify the packaged launcher's Internet zone handling on .NET Framework
+        shell: powershell
+        run: |
+          if (Test-Path source/launcher/tests/check-update-origin.ps1) {
+            & ./source/launcher/tests/check-update-origin.ps1 -Launcher 'build/stage-setup/Bleach Launcher.exe'
+          }
       - name: Preserve build outputs and logs, including failures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

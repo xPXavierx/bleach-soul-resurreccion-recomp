@@ -70,7 +70,7 @@ it runs as a native Windows program.
 
 ### Playing
 
-Choose **Check for updates** in the launcher to check the latest stable GitHub release. If a newer version is available, confirm to download it. The launcher verifies the installer's SHA-256 and opens setup with your current installation folder selected. Complete the wizard to update the game. Your saves, controller bindings and other launcher settings are kept. To update from v1.3.1 or earlier, run the release installer manually once.
+Choose **Check for updates** in the launcher to check the latest stable GitHub release. If a newer version is available, confirm to download it. The launcher verifies the installer's SHA-256 and opens setup with your current installation folder selected. Complete the wizard to update the game. Your saves, controller bindings and other launcher settings are kept. From v1.3.1 or earlier, run the latest installer manually once to get this button. If you already have v1.3.2, also install v1.3.3 or newer manually once. The first updater could download a release but failed while marking its Windows Internet zone.
 
 **Depth of field** is on by default. At resolutions above 720p, the updated renderer smooths the cinematic blur across scenery edges. The launcher also lets you turn it off.
 
@@ -194,7 +194,7 @@ RPCS3; ele roda como um programa nativo do Windows.
 
 ### Como jogar
 
-Use **Verificar atualizações** no launcher para consultar a última versão estável no GitHub. Se houver uma versão nova, confirme o download. O launcher confere o SHA-256 e abre o instalador com a pasta atual do jogo selecionada. Conclua o assistente para atualizar. Seus saves, o remapeamento do controle e as demais configurações são preservados. Para atualizar da v1.3.1 ou anterior, execute o instalador da release manualmente uma vez.
+Use **Verificar atualizações** no launcher para consultar a última versão estável no GitHub. Se houver uma versão nova, confirme o download. O launcher confere o SHA-256 e abre o instalador com a pasta atual do jogo selecionada. Conclua o assistente para atualizar. Seus saves, o remapeamento do controle e as demais configurações são preservados. Quem usa a v1.3.1 ou anterior precisa executar o instalador mais recente manualmente uma vez para obter o botão. Quem já instalou a v1.3.2 também precisa instalar a v1.3.3 ou mais recente manualmente uma vez. O primeiro atualizador conseguia baixar o arquivo, mas falhava ao registrar sua origem da Internet no Windows.
 
 A **profundidade de campo** vem ligada. Em resoluções acima de 720p, o renderizador atualizado suaviza o desfoque nas bordas do cenário durante as cenas. Você também pode desligar o efeito no launcher.
 

@@ -2,10 +2,12 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
+using Microsoft.Win32.SafeHandles;
 
 // The public release asset is the same interactive setup used for manual updates.
 static class Atualizacao
@@ -111,12 +113,29 @@ static class Atualizacao
             using (var origem = resposta.GetResponseStream())
             using (var destino = new FileStream(parcial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 Receber(origem, destino, pacote.Tamanho, progresso);
-            File.WriteAllText(parcial + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=" + pacote.Url + "\r\n", Encoding.ASCII);
+            MarcarOrigemInternet(parcial, pacote.Url);
             using (Verificado(parcial, pacote)) { }
             if (File.Exists(setup)) File.Replace(parcial, setup, null);
             else File.Move(parcial, setup);
             return Verificado(setup, pacote);
         } finally { if (File.Exists(parcial)) File.Delete(parcial); }
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string nome, uint acesso, uint compartilhamento, IntPtr seguranca,
+        uint criacao, uint atributos, IntPtr modelo);
+
+    internal static void MarcarOrigemInternet(string arquivo, string url)
+    {
+        // The launcher's .NET Framework rejects the ADS colon before opening the file.
+        // Open the NTFS Internet Zone stream using Windows and finish writing it before promoting the download.
+        const uint GenericWrite = 0x40000000, CreateAlways = 2, FileAttributeNormal = 0x80;
+        using (var handle = CreateFileW(arquivo + ":Zone.Identifier", GenericWrite, 0, IntPtr.Zero, CreateAlways,
+            FileAttributeNormal, IntPtr.Zero)) {
+            if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            byte[] zona = Encoding.ASCII.GetBytes("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=" + url + "\r\n");
+            using (var stream = new FileStream(handle, FileAccess.Write)) stream.Write(zona, 0, zona.Length);
+        }
     }
 
     internal static string DetalheFalha(Exception ex)
