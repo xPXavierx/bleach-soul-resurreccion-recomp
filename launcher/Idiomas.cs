@@ -35,6 +35,19 @@ static class L
     {
         // launcher
         { "controles", new[] { "Controls", "Controles", "Commandes", "Controles" } },
+        { "atualizacoes", new[] { "Check for updates", "Verificar atualizações", "Vérifier les mises à jour", "Buscar actualizaciones" } },
+        { "update_consulta", new[] { "Checking GitHub for a new release…", "Consultando a versão mais recente no GitHub…", "Recherche d’une nouvelle version sur GitHub…", "Buscando una versión nueva en GitHub…" } },
+        { "update_em_dia", new[] { "You’re running v{0}. No newer release is available.", "Você está usando a v{0}. Nenhuma versão mais recente está disponível.", "Vous utilisez la v{0}. Aucune version plus récente n’est disponible.", "Estás usando la v{0}. No hay una versión más reciente." } },
+        { "update_oferta", new[] {
+            "Update from v{0} to {1}? The launcher will download and open setup for this folder:\n\n{2}\n\nYour saves and launcher settings will be kept.",
+            "Atualizar da v{0} para a {1}? O launcher vai baixar e abrir o instalador para esta pasta:\n\n{2}\n\nSeus saves e as configurações do launcher serão preservados.",
+            "Passer de la v{0} à la {1} ? Le lanceur va télécharger et ouvrir le programme d’installation pour ce dossier :\n\n{2}\n\nVos sauvegardes et vos réglages seront conservés.",
+            "¿Actualizar de la v{0} a la {1}? El launcher descargará y abrirá el instalador para esta carpeta:\n\n{2}\n\nSe conservarán tus partidas y tus ajustes." } },
+        { "update_baixando", new[] { "Downloading and verifying setup for {0}…", "Baixando e verificando o instalador da {0}…", "Téléchargement et vérification de l’installeur {0}…", "Descargando y verificando el instalador de {0}…" } },
+        { "release_invalida", new[] { "GitHub did not return a verified setup for this release.", "O GitHub não retornou um instalador com hash para essa versão.", "GitHub n’a pas fourni d’installeur avec une empreinte pour cette version.", "GitHub no devolvió un instalador con hash para esta versión." } },
+        { "update_integridade", new[] { "The downloaded file does not match the release. Please try again.", "O download não corresponde ao arquivo da release. Tente novamente.", "Le fichier téléchargé ne correspond pas à celui de la version publiée. Réessayez.", "El archivo descargado no coincide con el publicado. Inténtalo de nuevo." } },
+        { "update_protecao", new[] { "Windows security software blocked the installer. Check your protection history for details.", "A proteção do Windows bloqueou o instalador. Consulte o histórico de proteção para ver os detalhes.", "La protection Windows a bloqué l’installeur. Consultez l’historique de protection pour plus de détails.", "La protección de Windows bloqueó el instalador. Consulta el historial de protección para más detalles." } },
+        { "update_erro", new[] { "Couldn’t update.\n\n{0}", "Não foi possível atualizar.\n\n{0}", "Mise à jour impossible.\n\n{0}", "No se pudo actualizar.\n\n{0}" } },
         { "layout_pad", new[] { "In-game button icons", "Ícones de botão no jogo", "Icônes des boutons en jeu", "Iconos de botones en el juego" } },
         { "pad_layout", new[] { "Icon layout", "Layout dos ícones", "Disposition des icônes", "Diseño de iconos" } },
         { "pad_completo", new[] { "Full layout", "Controle completo", "Vue complète", "Mando completo" } },

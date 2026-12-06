@@ -440,7 +440,7 @@ class JanelaInstalador : Form
     Label titulo3, final;
     CheckBox abrir;
 
-    public JanelaInstalador(bool desinstalar)
+    public JanelaInstalador(bool desinstalar, string destinoInicial = null)
     {
         this.desinstalar = desinstalar;
         Text = Instalacao.Titulo + (desinstalar ? " - Desinstalar" : " - Instalação");
@@ -448,7 +448,7 @@ class JanelaInstalador : Form
         ClientSize = new Size(820, desinstalar ? 470 : 600); DoubleBuffered = true; BackColor = Color.Black;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         fundo = Arte.Fundo();
-        Montar();
+        Montar(destinoInicial);
         Scale(new SizeF(K, K));
         MouseDown += delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) arrasto = e.Location; };
         MouseMove += delegate(object o, MouseEventArgs e)
@@ -495,7 +495,7 @@ class JanelaInstalador : Form
         Controls.Add(o); paginas[pg].Add(o); return o;
     }
 
-    void Montar()
+    void Montar(string destinoInicial)
     {
         botao = new BotaoJogar { Location = new Point(644, desinstalar ? 334 : 470), Size = new Size(150, 96) };
         botao.Font = new Font("Segoe UI Black", 15f, FontStyle.Bold);
@@ -527,7 +527,8 @@ class JanelaInstalador : Form
 
         // 1: folder, dump, firmware.
         rPasta = Texto(1, "", 32, 262, 8.5f, true, Tema.VermelhoClaro);
-        string padrao = Registro.Pasta() ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Bleach Soul Resurreccion");
+        string padrao = destinoInicial == null ? Registro.Pasta() ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Bleach Soul Resurreccion")
+            : Path.GetFullPath(destinoInicial);
         pasta = new TextBox { Text = padrao, Location = new Point(32, 282), Size = new Size(470, 26), Font = new Font("Segoe UI", 10f),
                               BackColor = Color.FromArgb(22, 22, 28), ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
         Controls.Add(pasta); paginas[1].Add(pasta);
@@ -881,7 +882,7 @@ static class ProgramaInstalador
             else if (a == "/jogo") { e.Jogo = v; i++; }
             else if (a == "/pup") { e.Pup = v; i++; }
             else if (a == "/idioma") { L.Idioma = v.ToLowerInvariant(); i++; }
-            else if (a == "/dados") { Instalacao.Dados = Path.GetFullPath(v); i++; }   // tests: a separate data folder
+            else if (a == "/dados") { Instalacao.Dados = Path.GetFullPath(v); i++; }   // keep the player's profile across elevation
         }
         // "/silencioso /jogo <iso or folder> [/pup <PS3UPDAT.PUP>] [/pasta <folder>] [/sematalhos]" installs with
         // no window (Program Files by default; progress in logs\instalacao-progresso.txt);
@@ -921,7 +922,7 @@ static class ProgramaInstalador
                 Environment.Exit(1);
             }
         }
-        try { Application.Run(new JanelaInstalador(desinstalar)); }
+        try { Application.Run(new JanelaInstalador(desinstalar, e.Destino)); }
         catch (Exception ex) { MessageBox.Show(L.T("erro") + ex.Message, Instalacao.Titulo, MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 }

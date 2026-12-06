@@ -74,7 +74,7 @@ def montar(rpcs3, ffmpeg, saida, obra):
     if obra.exists(): raise SystemExit('Use a new build directory: ' + str(obra))
     stage = obra / 'stage-setup'
     stage.mkdir(parents=True)
-    compilar_cs(stage / 'Bleach Launcher.exe', ['Launcher.cs', 'Nucleo.cs', 'Visual.cs', 'Idiomas.cs', 'Traducao.cs', 'Controles.cs', 'VisualControles.cs'], ['/resource:previa-botoes.png,previa-botoes.png'])
+    compilar_cs(stage / 'Bleach Launcher.exe', ['Launcher.cs', 'Atualizacao.cs', 'Nucleo.cs', 'Visual.cs', 'Idiomas.cs', 'Traducao.cs', 'Controles.cs', 'VisualControles.cs'], ['/resource:previa-botoes.png,previa-botoes.png'])
     stub = obra / 'Instalador-setup.exe'
     compilar_cs(stub, ['Instalador.cs', 'Compilacao.cs', 'Nucleo.cs', 'Visual.cs', 'Idiomas.cs'],
                 ['/win32manifest:instalador.manifest'])

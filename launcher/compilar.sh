@@ -7,4 +7,4 @@ DEF=
 [ "$1" = ultrawide ] && DEF=//define:ULTRAWIDE
 $F/csc.exe //nologo //target:winexe //resource:previa-botoes.png,previa-botoes.png //codepage:65001 //win32icon:icone-recomp.ico $DEF \
   //r:System.Windows.Forms.dll //r:System.Drawing.dll //r:System.Web.Extensions.dll "//lib:$(cygpath -w $F/WPF)" //r:UIAutomationClient.dll //r:UIAutomationTypes.dll \
-  "//out:Bleach Launcher.exe" Launcher.cs Nucleo.cs Visual.cs Idiomas.cs Traducao.cs Controles.cs VisualControles.cs
+  "//out:Bleach Launcher.exe" Launcher.cs Atualizacao.cs Nucleo.cs Visual.cs Idiomas.cs Traducao.cs Controles.cs VisualControles.cs

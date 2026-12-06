@@ -57,9 +57,10 @@ sealed class AvisoLauncher : Form
         var rodape=new FlowLayoutPanel { Dock=DockStyle.Bottom,FlowDirection=FlowDirection.RightToLeft,
             WrapContents=false,Height=(int)(52*k), Padding=new Padding(0,(int)(6*k),pad,0) };
         Controls.Add(leitura); Controls.Add(rodape);
-        if (botoes==MessageBoxButtons.YesNoCancel) {
-            CancelButton=Adicionar(rodape,L.T("cancelar"),DialogResult.Cancel,k);
-            Adicionar(rodape,L.T("resposta_nao"),DialogResult.No,k);
+        if (botoes==MessageBoxButtons.YesNoCancel || botoes==MessageBoxButtons.YesNo) {
+            if (botoes==MessageBoxButtons.YesNoCancel) CancelButton=Adicionar(rodape,L.T("cancelar"),DialogResult.Cancel,k);
+            var nao=Adicionar(rodape,L.T("resposta_nao"),DialogResult.No,k);
+            if (botoes==MessageBoxButtons.YesNo) CancelButton=nao;
             AcceptButton=Adicionar(rodape,L.T("resposta_sim"),DialogResult.Yes,k);
         } else {
             var ok=Adicionar(rodape,"OK",DialogResult.OK,k);
@@ -81,17 +82,31 @@ sealed class AvisoLauncher : Form
 // Small modal wait box: runs the work off the UI thread, keeps the window responsive.
 class Espera : Form
 {
+    readonly ProgressBar barra;
     public static T Rodar<T>(IWin32Window dono, string mensagem, Func<T> trabalho)
+    {
+        return Rodar(dono, mensagem, p => trabalho());
+    }
+    public static T Rodar<T>(IWin32Window dono, string mensagem, Func<Action<int>, T> trabalho)
     {
         T resultado = default(T); Exception erro = null;
         using (var f = new Espera(mensagem))
         {
+            bool pronto = false;
+            f.FormClosing += delegate(object sender, FormClosingEventArgs e) {
+                if (!pronto && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+            };
             f.Shown += delegate
             {
                 var t = new System.Threading.Thread(() =>
                 {
-                    try { resultado = trabalho(); } catch (Exception ex) { erro = ex; }
-                    f.BeginInvoke((Action)f.Close);
+                    try {
+                        resultado = trabalho(p => f.BeginInvoke((Action)delegate {
+                            f.barra.Style = ProgressBarStyle.Continuous;
+                            f.barra.Value = p;
+                        }));
+                    } catch (Exception ex) { erro = ex; }
+                    f.BeginInvoke((Action)delegate { pronto = true; f.Close(); });
                 });
                 t.IsBackground = true; t.Start();
             };
@@ -108,8 +123,8 @@ class Espera : Form
         ClientSize = new Size((int)(460 * JanelaLauncher.K), (int)(110 * JanelaLauncher.K));
         var l = new Label { Text = mensagem, AutoSize = false, Dock = DockStyle.Top, Height = (int)(64 * JanelaLauncher.K),
                             TextAlign = ContentAlignment.MiddleCenter, Font = Tema.Fonte(10f,"Segoe UI",FontStyle.Regular), UseCompatibleTextRendering=true };
-        var b = new ProgressBar { Style = ProgressBarStyle.Marquee, Dock = DockStyle.Bottom, Height = (int)(18 * JanelaLauncher.K) };
-        Controls.Add(l); Controls.Add(b);
+        barra = new ProgressBar { Style = ProgressBarStyle.Marquee, Dock = DockStyle.Bottom, Height = (int)(18 * JanelaLauncher.K) };
+        Controls.Add(l); Controls.Add(barra);
         Padding = new Padding((int)(16 * JanelaLauncher.K));
     }
 }
@@ -218,6 +233,7 @@ class JanelaLauncher : Form
     string TextoSelecionado { get { return ((Traducao.Idioma)texto.SelectedItem).Codigo; } }
     Label rotuloJogo, rResolucao, rFps, rTela, rVsync, rJogo, rTexto, rProporcao, rProfundidade;
     Opcao trocar;
+    Button atualizacoes;
     BotaoControles controles;
     Func<string> estado = () => "";   // the game line, rebuilt when the language changes
     BotaoJogar jogar;
@@ -266,14 +282,39 @@ class JanelaLauncher : Form
         };
     }
 
-    void SalvarCfg()
+    void SalvarCfg(bool exigirGravacao = false)
     {
         cfg["resolucao"] = resolucao.Valor; cfg["fps"] = fps.Valor; cfg["tela"] = tela.Valor; cfg["vsync"] = vsync.Valor; cfg["idioma"] = L.Idioma;
         cfg["proporcao"] = proporcao.Valor;
         cfg["dof"] = profundidade.Valor;
         if (texto.Items.Count>1) cfg["texto"] = TextoSelecionado;
         if (raizJogo != null) cfg["jogo"] = raizJogo;
-        cfg.Salvar();
+        if (exigirGravacao) cfg.Gravar(); else cfg.Salvar();
+    }
+
+    void VerificarAtualizacao()
+    {
+        string titulo = L.T("atualizacoes");
+        try {
+            var pacote = Espera.Rodar(this, L.T("update_consulta"), Atualizacao.Verificar);
+            if (pacote == null) {
+                AvisoLauncher.Mostrar(this, L.F("update_em_dia", Instalacao.Versao), titulo);
+                return;
+            }
+            string pasta = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
+            if (AvisoLauncher.Mostrar(this, L.F("update_oferta", Instalacao.Versao, pacote.Tag, pasta), titulo,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            using (var setup = Espera.Rodar(this, L.F("update_baixando", pacote.Tag), p => Atualizacao.Baixar(pacote, p))) {
+                SalvarCfg(true);
+                var comando = Atualizacao.Comando(setup.Name, pasta, Instalacao.Dados, L.Idioma);
+                using (Process.Start(comando)) { }
+            }
+            Close();
+        } catch (System.ComponentModel.Win32Exception ex) {
+            if (ex.NativeErrorCode != 1223) AvisoLauncher.Mostrar(this, L.F("update_erro", Atualizacao.DetalheFalha(ex)), titulo);
+        } catch (Exception ex) {
+            AvisoLauncher.Mostrar(this, L.F("update_erro", Atualizacao.DetalheFalha(ex)), titulo);
+        }
     }
 
     Label Rotulo(Control pai)
@@ -362,6 +403,12 @@ class JanelaLauncher : Form
         controles = new BotaoControles();
         controles.Click += delegate { using (var editor = new Controles(cfg)) editor.ShowDialog(this); };
         Controls.Add(controles);
+        atualizacoes = new Button { AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink, FlatStyle=FlatStyle.Flat,
+            Padding=new Padding(8,1,8,1), Cursor=Cursors.Hand, Font=new Font("Segoe UI",9.5f),
+            BackColor=EstiloControle.Fundo, ForeColor=Tema.Texto, UseCompatibleTextRendering=true };
+        atualizacoes.FlatAppearance.BorderColor=EstiloControle.Suave;
+        atualizacoes.Click += delegate { VerificarAtualizacao(); };
+        Controls.Add(atualizacoes);
         idioma = new Grupo(this, 1104 - 88 - 10 - 4 * 46, 10, 40, L.Nomes[0], L.Codigos[0], L.Nomes[1], L.Codigos[1],
                        L.Nomes[2], L.Codigos[2], L.Nomes[3], L.Codigos[3]);
         foreach (var o in idioma.Opcoes) { o.Height = 30; o.Font = new Font("Segoe UI Semibold", 9f); }
@@ -413,6 +460,7 @@ class JanelaLauncher : Form
             rProporcao.Text = L.T("proporcao"); proporcao.Opcoes[0].Text = L.T("auto");
             trocar.Text = L.T("escolher_jogo"); jogar.Text = L.T("jogar");
             controles.Text = L.T("controles");
+            atualizacoes.Text = L.T("atualizacoes");
             texto.AccessibleName=rTexto.Text;
             rotuloJogo.Text = RecursosControle.ParaExibir(estado());
             OrganizarInterface();
@@ -446,7 +494,11 @@ class JanelaLauncher : Form
                 var o=idioma.Opcoes[i]; x-=o.Width; o.Location=new Point(x,topo); x-=espaco;
             }
             controles.Location=new Point(margem,topo);
-            fimCabecalho=topo+Math.Max(controles.Height,fechar.Height)+topo;
+            int updateX=controles.Right+espaco;
+            atualizacoes.Location=updateX+atualizacoes.PreferredSize.Width+espaco<=idioma.Opcoes[0].Left
+                ? new Point(updateX,topo+Math.Max(0,(controles.Height-atualizacoes.Height)/2))
+                : new Point(margem,controles.Bottom+espaco);
+            fimCabecalho=Math.Max(atualizacoes.Bottom,Math.Max(controles.Bottom,fechar.Bottom))+topo;
 
             int acao=Math.Min(Dip(164),w/5);
             int pasta;

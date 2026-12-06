@@ -70,6 +70,8 @@ it runs as a native Windows program.
 
 ### Playing
 
+Choose **Check for updates** in the launcher to check the latest stable GitHub release. If a newer version is available, confirm to download it. The launcher verifies the installer's SHA-256 and opens setup with your current installation folder selected. Complete the wizard to update the game. Your saves, controller bindings and other launcher settings are kept. To update from v1.3.1 or earlier, run the release installer manually once.
+
 **Depth of field** is on by default. At resolutions above 720p, the updated renderer smooths the cinematic blur across scenery edges. The launcher also lets you turn it off.
 
 Open the **Bleach Soul Resurrección** shortcut. In the launcher pick the resolution, FPS, display mode, V-Sync, aspect
@@ -191,6 +193,8 @@ duas coisas: **decifrar o EBOOT do seu disco** e **ler o arquivo de firmware da 
 RPCS3; ele roda como um programa nativo do Windows.
 
 ### Como jogar
+
+Use **Verificar atualizações** no launcher para consultar a última versão estável no GitHub. Se houver uma versão nova, confirme o download. O launcher confere o SHA-256 e abre o instalador com a pasta atual do jogo selecionada. Conclua o assistente para atualizar. Seus saves, o remapeamento do controle e as demais configurações são preservados. Para atualizar da v1.3.1 ou anterior, execute o instalador da release manualmente uma vez.
 
 A **profundidade de campo** vem ligada. Em resoluções acima de 720p, o renderizador atualizado suaviza o desfoque nas bordas do cenário durante as cenas. Você também pode desligar o efeito no launcher.
 
