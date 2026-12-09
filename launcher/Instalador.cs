@@ -86,6 +86,30 @@ static class Pacote
     static readonly byte[] Magica = Encoding.ASCII.GetBytes("BLEACHPK");
     public static string Proprio { get { return Application.ExecutablePath; } }
 
+    public static void ConferirFrameGen(ZipArchive zip, string destino)
+    {
+        const string prefixo = "bin/framegen/";
+        var manifesto = zip.GetEntry(prefixo + "SHA256SUMS.txt");
+        if (manifesto == null) throw new InvalidDataException(L.F("framegen_incompleto", "SHA256SUMS.txt"));
+        var lidos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var leitor = new StreamReader(manifesto.Open(), Encoding.ASCII))
+        {
+            string linha;
+            while ((linha = leitor.ReadLine()) != null)
+            {
+                var partes = linha.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (partes.Length != 2 || partes[0].Length != 64 || Path.GetFileName(partes[1]) != partes[1] ||
+                    !partes[1].EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || !lidos.Add(partes[1]))
+                    throw new InvalidDataException(L.F("framegen_incompleto", "SHA256SUMS.txt"));
+                string nome = partes[1], arquivo = Path.Combine(destino, "bin", "framegen", nome);
+                if (zip.GetEntry(prefixo + nome) == null || !File.Exists(arquivo) ||
+                    !String.Equals(Util.Sha256(arquivo), partes[0], StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException(L.F("framegen_incompleto", nome));
+            }
+        }
+        if (lidos.Count != 7) throw new InvalidDataException(L.F("framegen_incompleto", "SHA256SUMS.txt"));
+    }
+
     // Offset and length of the appended zip, or null when this copy carries none (the uninstaller).
     public static long[] Localizar()
     {
@@ -262,6 +286,7 @@ static class Operacoes
                 }
                 progresso(0, Mil(feito, total), e.FullName);
             }
+            Pacote.ConferirFrameGen(zip, destino);
         }
         Pacote.CopiarStub(Path.Combine(destino, "Desinstalar.exe"));
         File.WriteAllText(L.Arquivo(destino), L.Idioma);

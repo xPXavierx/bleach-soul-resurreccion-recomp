@@ -72,6 +72,10 @@ it runs as a native Windows program.
 
 Choose **Check for updates** in the launcher to check the latest stable GitHub release. If a newer version is available, confirm to download it. The launcher verifies the installer's SHA-256 and opens setup with your current installation folder selected. Complete the wizard to update the game. Your saves, controller bindings and other launcher settings are kept. From v1.3.1 or earlier, run the latest installer manually once to get this button. If you already have v1.3.2, also install v1.3.3 or newer manually once. The first updater could download a release but failed while marking its Windows Internet zone.
 
+**Frame Generation (2×)** is off by default. Choose **DLSS** or **FSR** to generate one intermediate frame per rendered frame on a supported GPU. The FPS selector sets the native gameplay target independently. For example, 60 native FPS targets 120 FPS with generation, and 120 native FPS targets 240 FPS. The display refresh rate limits how many frames you can see. Depth and motion vectors use the output resolution. For tracked meshes, the renderer follows each vertex between native frames, including characters that sample the shadow map. The simulation and input still use the base frame rate. The title bar shows native FPS and the active provider’s counter. Movies and scenes without valid depth, camera and HUD-free color play at their native rate.
+
+Windows setup includes the DLSS and FSR runtime DLLs and verifies their SHA-256 after extraction. Both modes require a compatible GPU and driver.
+
 **Depth of field** is on by default. At resolutions above 720p, the updated renderer smooths the cinematic blur across scenery edges. The launcher also lets you turn it off.
 
 Open the **Bleach Soul Resurrección** shortcut. In the launcher pick the resolution, FPS, display mode, V-Sync, aspect
@@ -195,6 +199,10 @@ RPCS3; ele roda como um programa nativo do Windows.
 ### Como jogar
 
 Use **Verificar atualizações** no launcher para consultar a última versão estável no GitHub. Se houver uma versão nova, confirme o download. O launcher confere o SHA-256 e abre o instalador com a pasta atual do jogo selecionada. Conclua o assistente para atualizar. Seus saves, o remapeamento do controle e as demais configurações são preservados. Quem usa a v1.3.1 ou anterior precisa executar o instalador mais recente manualmente uma vez para obter o botão. Quem já instalou a v1.3.2 também precisa instalar a v1.3.3 ou mais recente manualmente uma vez. O primeiro atualizador conseguia baixar o arquivo, mas falhava ao registrar sua origem da Internet no Windows.
+
+Em **Geração de quadros (2×)**, escolha **DLSS** ou **FSR** para gerar um quadro intermediário por quadro renderizado em GPUs compatíveis. O seletor de FPS define a taxa nativa da gameplay de forma independente. Por exemplo, 60 FPS nativos têm como alvo 120 FPS com geração, e 120 FPS nativos têm como alvo 240 FPS. A taxa de atualização do monitor limita quantos quadros você pode ver. O título da janela mostra o FPS nativo e o contador do modo escolhido. A opção vem desligada. Vídeos e cenas sem dados válidos de câmera, profundidade e cor antes do HUD mantêm a cadência original.
+
+O instalador do Windows inclui as DLLs de DLSS e FSR e verifica o SHA-256 de cada uma após a extração. Cada modo exige uma GPU e um driver compatíveis.
 
 A **profundidade de campo** vem ligada. Em resoluções acima de 720p, o renderizador atualizado suaviza o desfoque nas bordas do cenário durante as cenas. Você também pode desligar o efeito no launcher.
 

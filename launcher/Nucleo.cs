@@ -16,7 +16,7 @@ static class Instalacao
     public const string Titulo = "Bleach: Soul Resurrección";
     public const string NomeAtalho = "Bleach Soul Resurrección";
     public const string Id = "BleachSoulResurreccion";   // ASCII: data folder, registry key
-    public const string Versao = "1.3.3";
+    public const string Versao = "1.4";
 
     // The launcher's folder: bin\, configuracao.json, rpcs3\, firmware\ (personal build).
     public static string Pasta = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
@@ -547,6 +547,7 @@ static class Execucao
 
     // V-Sync: "on" (the default) or "off".
     public static string VSync(string salva) { return salva == "off" ? "off" : "on"; }
+    public static string FrameGen(string valor) { return valor == "dlss" || valor == "fsr" ? valor : "off"; }
 
     // Builds without ULTRAWIDE (compilar.sh without "ultrawide", the v1 release) hide the option and
     // always run the game 16:9; montar-instalador.py defines it.
@@ -562,7 +563,7 @@ static class Execucao
     }
 
     public static Dictionary<string, string> Ambiente(string raizJogo, string firmware, string resolucao, string fps, string tela,
-                                                       string overlay, string proporcao, string vsync)
+                                                       string overlay, string proporcao, string vsync, string frameGen = "off")
     {
         tela = Tela(tela);
         var e = new Dictionary<string, string>();
@@ -602,18 +603,20 @@ static class Execucao
         e["BLEACH_DISPLAY_MODE"] = tela;
         e["BLEACH_VSYNC"] = VSync(vsync) == "on" ? "1" : "0";
         e["BLEACH_NATIVE_CAMERA"] = "0";
+        frameGen = FrameGen(frameGen);
+        e["BLEACH_FRAMEGEN"] = frameGen;
+        e["BLEACH_FRAMEGEN_DIR"] = Path.Combine(Instalacao.Pasta, "bin", "framegen");
         int hz = fps == "120" ? 120 : fps == "60" ? 60 : 30;
-        if (hz == 30) { e["BLEACH_EXPERIMENTAL_RENDER_HZ"] = "30"; e["BLEACH_PRESENT_PACE_HZ"] = "30"; }
-        else
+        e["BLEACH_SIMULATION_HZ"] = hz.ToString();
+        e["BLEACH_EXPERIMENTAL_RENDER_HZ"] = hz.ToString();
+        e["BLEACH_PRESENT_PACE_HZ"] = hz.ToString();
+        e["BLEACH_SUBSTEPS"] = (4 / (hz / 30)).ToString();
+        if (hz > 30)
         {
-            e["BLEACH_SIMULATION_HZ"] = hz.ToString();
-            e["BLEACH_SUBSTEPS"] = (4 / (hz / 30)).ToString();
             e["BLEACH_SIM_GAMEPLAY_ONLY"] = "1";
             e["BLEACH_TASK_HALF"] = "auto," + TarefasMeias;
             e["BLEACH_TASK_FULL"] = TarefasCheias;
             e["BLEACH_CALL_HALF"] = "33b870,1d034";   // the actor's secondary animation clock; screen fades (func_00011680)
-            e["BLEACH_EXPERIMENTAL_RENDER_HZ"] = hz.ToString();
-            e["BLEACH_PRESENT_PACE_HZ"] = hz.ToString();
         }
         var escalas = new Dictionary<string, string> { { "720p", "1" }, { "1080p", "1.5" }, { "1440p", "2" }, { "4K", "3" } };
         string escala; e["BLEACH_RENDER_SCALE"] = escalas.TryGetValue(resolucao, out escala) ? escala : "3";
@@ -637,7 +640,7 @@ static class Execucao
 
     // Starts the game and waits for it. Returns its exit code.
     public static int Rodar(string raizJogo, string firmware, string resolucao, string fps, string tela, string overlay,
-                            string proporcao, string vsync)
+                            string proporcao, string vsync, string frameGen = "off")
     {
         string dados = Instalacao.Dados;
         Directory.CreateDirectory(Instalacao.Logs);
@@ -650,7 +653,7 @@ static class Execucao
             RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
-        foreach (var kv in Ambiente(raizJogo, firmware, resolucao, fps, tela, overlay, proporcao, vsync))
+        foreach (var kv in Ambiente(raizJogo, firmware, resolucao, fps, tela, overlay, proporcao, vsync, frameGen))
         {
             if (kv.Value == null) psi.EnvironmentVariables.Remove(kv.Key);
             else psi.EnvironmentVariables[kv.Key] = kv.Value;

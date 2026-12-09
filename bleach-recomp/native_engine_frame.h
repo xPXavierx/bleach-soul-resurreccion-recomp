@@ -3,6 +3,8 @@
 #include "native_engine_schedule.h"
 #include "rsx_aspect.h"
 #ifdef _WIN32
+#include "framegen/temporal.h"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <initializer_list>
@@ -120,6 +122,14 @@ static void bleach_engine_summary() {
     fprintf(stderr,"[native-camera-summary] simulation_prepares=%llu render_reuses=%llu interpolation=not_implemented\n",
         (unsigned long long)bleach_camera_updates.load(),(unsigned long long)bleach_camera_reuses.load());
 }
+// Frame generation receives one real scene per gameplay tick. Building between two updates
+// can occupy the guest command slot with the previous pose. Use the simulation
+// deadline for both. A generated pair's presentation time depends on that same
+// tick; feeding it back into the clock changes the simulation rate.
+static bool bleach_source_tick_active(uint64_t now, uint64_t frequency, unsigned rate) {
+    const uint64_t present = fg_last_source_present_qpc();
+    return present && (present >= now || now - present < 2 * frequency / rate);
+}
 extern "C" int bleach_engine_frame_begin(ppu_context* ctx) {
     static const unsigned rate=[] {
         const char* e=getenv("BLEACH_EXPERIMENTAL_RENDER_HZ");
@@ -168,11 +178,16 @@ extern "C" int bleach_engine_frame_begin(ppu_context* ctx) {
     static const bool gameplay_only=[] {const char* e=getenv("BLEACH_SIM_GAMEPLAY_ONLY");return e&&!strcmp(e,"1");}();
     static uint64_t pulses=0;
     const unsigned ratio=bleach_simulation_hz()/30;
+    const bool sourceTick = driven && rate == bleach_simulation_hz() && bleach_engine_gameplay()
+        && bleach_source_tick_active(now.QuadPart, frequency.QuadPart, rate);
     for(;;) {
         const bool ready=driven&&bleach_engine_buffer_ready();
         BleachClockDeadline& simulation=driven?bleach_engine_dispatch->simulation:schedule->simulation;
         uint64_t deadline;
-        if(menu_render_tick&&!bleach_engine_gameplay()) {
+        if (sourceTick) {
+            deadline = simulation.deadline;
+            if (static_cast<uint64_t>(now.QuadPart) >= deadline) break;
+        } else if(menu_render_tick&&!bleach_engine_gameplay()) {
             if((uint64_t)now.QuadPart>=simulation.deadline) {
                 // A pulse that BLEACH_SIM_GAMEPLAY_ONLY would not execute builds nothing.
                 if(gameplay_only&&ratio>=2&&pulses%ratio){++pulses;simulation.advance();continue;}

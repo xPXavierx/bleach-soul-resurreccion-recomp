@@ -228,10 +228,10 @@ class JanelaLauncher : Form
     Image fundo;
     Bitmap fundoComposto;
     Rectangle areaDoFundo;
-    Grupo resolucao, fps, tela, vsync, idioma, proporcao, profundidade;
+    Grupo resolucao, fps, tela, vsync, idioma, proporcao, profundidade, frameGen;
     ComboBox texto;
     string TextoSelecionado { get { return ((Traducao.Idioma)texto.SelectedItem).Codigo; } }
-    Label rotuloJogo, rResolucao, rFps, rTela, rVsync, rJogo, rTexto, rProporcao, rProfundidade;
+    Label rotuloJogo, rResolucao, rFps, rTela, rVsync, rJogo, rTexto, rProporcao, rProfundidade, rFrameGen;
     Opcao trocar;
     Button atualizacoes;
     BotaoControles controles;
@@ -285,6 +285,7 @@ class JanelaLauncher : Form
     void SalvarCfg(bool exigirGravacao = false)
     {
         cfg["resolucao"] = resolucao.Valor; cfg["fps"] = fps.Valor; cfg["tela"] = tela.Valor; cfg["vsync"] = vsync.Valor; cfg["idioma"] = L.Idioma;
+        cfg["framegen"] = frameGen.Valor;
         cfg["proporcao"] = proporcao.Valor;
         cfg["dof"] = profundidade.Valor;
         if (texto.Items.Count>1) cfg["texto"] = TextoSelecionado;
@@ -343,6 +344,9 @@ class JanelaLauncher : Form
         resolucao.Valor = cfg.Ou("resolucao", "4K"); fps.Valor = cfg.Ou("fps", "60"); tela.Valor = Execucao.Tela(cfg["tela"]);
         if (resolucao.Valor == null) resolucao.Valor = "4K";
         if (fps.Valor == null) fps.Valor = "60";
+        rFrameGen = Rotulo(ajustes);
+        frameGen = new Grupo(ajustes, 0, 0, 60, "", "off", "DLSS", "dlss", "FSR", "fsr");
+        frameGen.Valor = Execucao.FrameGen(cfg["framegen"]);
         if (tela.Valor == null) tela.Valor = "semborda";
 
         rJogo = Rotulo(this);
@@ -457,6 +461,7 @@ class JanelaLauncher : Form
             tela.Opcoes[0].Text = L.T("sem_borda"); tela.Opcoes[1].Text = L.T("janela");
             rVsync.Text = L.T("vsync"); vsync.Opcoes[0].Text = L.T("sim"); vsync.Opcoes[1].Text = L.T("nao");
             rProfundidade.Text = L.T("dof"); profundidade.Opcoes[0].Text = L.T("sim"); profundidade.Opcoes[1].Text = L.T("nao");
+            rFrameGen.Text = L.T("framegen"); frameGen.Opcoes[0].Text = L.T("nao");
             rProporcao.Text = L.T("proporcao"); proporcao.Opcoes[0].Text = L.T("auto");
             trocar.Text = L.T("escolher_jogo"); jogar.Text = L.T("jogar");
             controles.Text = L.T("controles");
@@ -515,13 +520,13 @@ class JanelaLauncher : Form
             jogar.SetBounds(w-margem-acao,meio-Dip(23),acao,Dip(46));
             trocar.SetBounds(jogar.Left-Dip(18)-pasta,meio-botao/2,pasta,botao);
 
-            Label[] legendas={rResolucao,rFps,rTela,rVsync,rProporcao,rProfundidade,rTexto};
-            Grupo[] grupos={resolucao,fps,tela,vsync,proporcao,profundidade};
+            Label[] legendas={rResolucao,rFps,rFrameGen,rTela,rVsync,rProporcao,rProfundidade,rTexto};
+            Grupo[] grupos={resolucao,fps,frameGen,tela,vsync,proporcao,profundidade};
             var linhas=new List<int>();
             int larguraMinima=0, alturaLegenda=0;
             using (var g=CreateGraphics()) {
                 for (int i=0;i<grupos.Length;i++) {
-                    if (i==4 && !Execucao.Ultrawide) continue;
+                    if (grupos[i]==proporcao && !Execucao.Ultrawide) continue;
                     linhas.Add(i);
                     var pref=legendas[i].GetPreferredSize(Size.Empty);
                     alturaLegenda=Math.Max(alturaLegenda,pref.Height);
@@ -798,12 +803,12 @@ class JanelaLauncher : Form
         string raiz = dump.Abrir();
         Cursor = Cursors.Default;
         if (raiz == null) { AvisoLauncher.Mostrar(this, L.T("nao_abriu"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-        string res = resolucao.Valor, f = fps.Valor, t = tela.Valor, tx = TextoSelecionado, pr = proporcao.Valor, vs = vsync.Valor;
+        string res = resolucao.Valor, f = fps.Valor, t = tela.Valor, tx = TextoSelecionado, pr = proporcao.Valor, vs = vsync.Valor, fg = frameGen.Valor;
         Hide();
         var thread = new System.Threading.Thread(() =>
         {
             int codigo; string falha = null;
-            try { codigo = Execucao.Rodar(raiz, firmware, res, f, t, Traducao.Preparar(raiz, tx), pr, vs); }
+            try { codigo = Execucao.Rodar(raiz, firmware, res, f, t, Traducao.Preparar(raiz, tx), pr, vs, fg); }
             catch (Exception ex) { codigo = -1; falha = ex.Message; }
             dump.Fechar();
             BeginInvoke((Action)delegate
@@ -867,7 +872,7 @@ static class Programa
                 if (erro != null) { RecursosControle.Carregar(raiz); AvisoLauncher.Mostrar(null, erro, Instalacao.Titulo, MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
             }
             int codigo = Execucao.Rodar(raiz, firmware, cfg.Ou("resolucao", "4K"), cfg.Ou("fps", "60"), Execucao.Tela(cfg["tela"]),
-                                        Traducao.Preparar(raiz, TextoDoJogo(cfg)), cfg["proporcao"], Execucao.VSync(cfg["vsync"]));
+                                        Traducao.Preparar(raiz, TextoDoJogo(cfg)), cfg["proporcao"], Execucao.VSync(cfg["vsync"]), cfg["framegen"]);
             if (codigo != 0) { RecursosControle.Carregar(raiz); AvisarErro(null); }
             return codigo;
         }
@@ -901,6 +906,7 @@ static class Programa
             if (a == "--jogar" || a == "--play" || a == "--jugar") direto = true;
             else if (a == "--fps" && (v == "30" || v == "60" || v == "120")) { cfg["fps"] = v; i++; }
             else if (a == "--vsync" && (vm == "on" || vm == "off")) { cfg["vsync"] = vm; i++; }
+            else if (a == "--framegen" && (vm == "off" || vm == "dlss" || vm == "fsr")) { cfg["framegen"] = vm; i++; }
             else if ((a == "--texto" || a == "--text") && (vm == "en" || Traducao.Disponivel(vm))) { cfg["texto"] = vm; i++; }
             else if ((a == "--tela" || a == "--display") && vm != null)
             {

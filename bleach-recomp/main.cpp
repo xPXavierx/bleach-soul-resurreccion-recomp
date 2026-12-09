@@ -143,6 +143,25 @@ unsigned cellGcm_flip_request_count(void);
  * toolkit's boot harness make. All three expose the same three entry points,
  * so the frame clock below is backend-agnostic. */
 #if defined(_WIN32)
+#include "rsx_shader_warmup.h"
+extern "C" void ppu_fs_set_open_observer(void (*observer)(const char*));
+/* US disc, first Hollow encounter. The renderer verifies every range. */
+static const rsx_shader_recipe episode1_hollows[] = {
+    {0x59b3ad, 144, UINT64_C(0x834043e1e40578f2), 'V', 0x709, 0, 0},
+    {0x4dd93d, 208, UINT64_C(0x99feb215c514969b), 'P', 0, 0x204, 1},
+    {0x5a62dd,  64, UINT64_C(0xf53810ee7c635d2b), 'P', 0, 0,     0},
+    {0x5aa44d, 304, UINT64_C(0xfccd383a39b37b94), 'P', 0, 0x204, 1},
+    {0x5aefbd, 288, UINT64_C(0x149064f7246b861a), 'P', 0, 0x204, 1},
+    {0x5a78fd, 416, UINT64_C(0x3a0d761eaf389989), 'P', 0, 0x204, 1},
+};
+static rsx_shader_warmup episode1_warmup = {
+    nullptr, "episode-1-hollows", episode1_hollows, sizeof(episode1_hollows)/sizeof(episode1_hollows[0])
+};
+static void bleach_area_opened(const char* path)
+{
+    if (!_stricmp(path, "/dev_bdvd/PS3_GAME/USRDIR/spk/st02ar01.spk"))
+        rsx_live_request_shader_warmup(&episode1_warmup);
+}
 extern "C" int  rsx_d3d12_backend_init(uint32_t w, uint32_t h, const char* title);
 extern "C" void rsx_d3d12_backend_present(void);
 extern "C" int  rsx_d3d12_backend_pump_messages(void);
@@ -767,6 +786,10 @@ int main(int argc, char** argv)
     ppu_hle_init();          /* firmware import NID -> HLE handlers */
     ppu_sysprx_register();   /* boot-critical CRT */
     ppu_fs_register();       /* cellFs over the game directory */
+#if defined(_WIN32)
+    episode1_warmup.elf_path = argv[1];
+    ppu_fs_set_open_observer(bleach_area_opened);
+#endif
     lv2_init_syscalls();     /* the lv2 syscall table */
     bleach_register_hle();
     /* BLEACH_IMPORT_AUDIT=<file>: one "library nid" per line (the EBOOT imports); prints

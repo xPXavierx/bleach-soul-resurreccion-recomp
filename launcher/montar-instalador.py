@@ -12,6 +12,7 @@ checked: a full generation from the local EBOOT must give exactly the sources in
 Usage: python montar-instalador.py"""
 import hashlib, os, re, shutil, struct, subprocess, sys, tempfile, zipfile
 from pathlib import Path
+from framegen_runtime import prepare as stage_framegen
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bleach-recomp'))
 from gerar_edicoes import canonico   # the UTF-8 form construir.py generates
 
@@ -97,6 +98,7 @@ def montar():
                 ['/win32manifest:instalador.manifest', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll'])
     copiar(config, stage / 'configuracao.json')
     copiar(ffmpeg / 'bin' / 'ffmpeg.exe', stage / 'bin' / 'ffmpeg.exe')
+    stage_framegen(stage / 'bin' / 'framegen', saida.parent / 'framegen-cache')
     # RPCS3 program files only (no configuration, firmware, games or caches of this machine).
     for f in rpcs3.iterdir():
         if f.is_file() and f.suffix.lower() in ('.exe', '.dll'): copiar(f, stage / 'rpcs3' / f.name)

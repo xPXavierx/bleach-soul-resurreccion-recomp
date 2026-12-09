@@ -24,6 +24,12 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <atomic>
+/* Registered by the title before starting the guest. */
+static void (*file_opened)(const char*);
+extern "C" void ppu_fs_set_open_observer(void (*observer)(const char*))
+{
+    file_opened = observer;
+}
 #include <sys/stat.h>
 #include "../platform/win32_dirent.h"   /* <dirent.h>, or a Win32 stand-in */
 
@@ -280,6 +286,7 @@ static void cellFsOpen(ppu_context* ctx)
     if (fd < 0) { fclose(f); ctx->gpr[3] = (uint64_t)(int64_t)CELL_FS_EIO; return; }
     if (fd_ptr) vm_write32(fd_ptr, (uint32_t)fd);
     g_fd_usm[fd] = (strstr(gpath, ".usm") != nullptr) ? 1 : 0;
+    if (file_opened) file_opened(gpath);
     /* FS_CALLER=1: name the guest function that opened each file. A title whose
      * streaming layer opens a file and never reads it (You Don't Know Jack's
      * movies) is diagnosed from the opener: its sibling read path is the one

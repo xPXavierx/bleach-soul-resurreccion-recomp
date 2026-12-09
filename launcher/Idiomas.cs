@@ -81,6 +81,7 @@ static class L
             "Teclado\nFlechas — cruceta y stick izquierdo\nZ / X / A / S — Cruz / Círculo / Cuadrado / Triángulo\nQ / W — L1 / R1\n1 / 2 — L2 / R2\nIntro / Tab — Start / Select\n\nPara jugar con el teclado, pon la ventana del juego en primer plano y desconecta el mando XInput del puerto 1." } },
         { "resolucao", new[] { "RESOLUTION", "RESOLUÇÃO", "RÉSOLUTION", "RESOLUCIÓN" } },
         { "fps", new[] { "FPS", "FPS", "FPS", "FPS" } },
+        { "framegen", new[] { "FRAME GENERATION (2×)", "GERAÇÃO DE QUADROS (2×)", "GÉNÉRATION D’IMAGES (2×)", "GENERACIÓN DE FOTOGRAMAS (2×)" } },
         { "modo_tela", new[] { "DISPLAY MODE", "MODO DE TELA", "MODE D'AFFICHAGE", "MODO DE PANTALLA" } },
         { "sem_borda", new[] { "Borderless", "Sem borda", "Sans bordure", "Sin bordes" } },
         { "janela", new[] { "Windowed", "Janela", "Fenêtré", "Ventana" } },
@@ -274,6 +275,7 @@ static class L
                                 "ce programme d'installation est incomplet (sans les fichiers du jeu).",
                                 "este instalador está incompleto (sin los archivos del juego)." } },
         // installer: PC check, choices, progress (Compilacao.cs)
+        { "framegen_incompleto", new[] { "Setup could not verify {0} for frame generation. Run setup again to restore the file.", "O instalador não conseguiu verificar {0} para a geração de quadros. Execute o instalador novamente para restaurar o arquivo.", "Le programme d’installation n’a pas pu vérifier {0} pour la génération d’images. Relancez l’installation pour restaurer le fichier.", "El instalador no pudo verificar {0} para la generación de fotogramas. Vuelve a ejecutar el instalador para restaurar el archivo." } },
         { "continuar", new[] { "CONTINUE", "CONTINUAR", "CONTINUER", "CONTINUAR" } },
         { "voltar", new[] { "← Back", "← Voltar", "← Retour", "← Volver" } },
         { "cancelar", new[] { "Cancel", "Cancelar", "Annuler", "Cancelar" } },

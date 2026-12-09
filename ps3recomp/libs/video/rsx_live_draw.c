@@ -20,6 +20,7 @@
  */
 
 #include "rsx_live_draw.h"
+#include "rsx_shader_warmup.h"
 #include "rsx_geometry_handoff.h"
 #include "rsx_commands.h"
 #include "ps3emu/yz_runtime_config.h"
@@ -85,6 +86,7 @@ int  rsx_live_draw_debug_dump_surface(u32 l, u32 o, const char* p)
 { (void)l; (void)o; (void)p; return -1; }
 void rsx_live_draw_set_a010_camera_matrix(const float* m) { (void)m; }
 void rsx_live_draw_shutdown(void) {}
+void rsx_live_request_shader_warmup(const rsx_shader_warmup* request) { (void)request; }
 void rsx_live_draw_depth_view_stats(rsx_depth_view_stats* stats) { if(stats) *stats=(rsx_depth_view_stats){0}; }
 
 #else /* _WIN32 */
@@ -129,8 +131,10 @@ static volatile long g_ld_ps1_vram_ready = 0;
 #include <initguid.h>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
+#include "framegen/temporal.h"
 #include <dxgi1_5.h>
 #include <d3dcompiler.h>
+#include <stdatomic.h>
 #include "rsx_vertex_formats.h"
 #include "bleach_pad_prompts.h"
 #include <sys/stat.h>
@@ -395,6 +399,7 @@ typedef struct {
     int                        depth_cleared;
     zdepth_t                   zdepths[MAX_SURFACES];
     u32                        n_zdepths;
+    u32                        temporal_depth_slot; /* main scene zeta actually bound this native frame */
 
     ID3D12DescriptorHeap*      srv_cpu_heap;
     u32                        srv_step;
@@ -544,13 +549,17 @@ static void ld_present_pace(void)
 static HRESULT ld_present_swapchain(void)
 {
     UINT flags=0;
-    ld_present_pace();
+    if (!fg_provider_paces()) ld_present_pace();
     if(!g.present_interval && g.allow_tearing) {
         BOOL fullscreen=TRUE;
         if(SUCCEEDED(g.swap->lpVtbl->GetFullscreenState(g.swap,&fullscreen,NULL)) && !fullscreen)
             flags=DXGI_PRESENT_ALLOW_TEARING;
     }
-    return g.swap->lpVtbl->Present(g.swap,g.present_interval,flags);
+    fg_before_present();
+    HRESULT result = g.swap->lpVtbl->Present(g.swap,g.present_interval,flags);
+    fg_presented(result);
+    g.temporal_depth_slot = 0;
+    return result;
 }
 static u32 ld_physical(u32 logical) { return rsx_resolution_extent(g.resolution, logical); }
 static LONG ld_physical_edge(LONG logical) { return rsx_resolution_edge(g.resolution, logical); }
@@ -4947,24 +4956,24 @@ static ID3DBlob* shader_disk_cache_load(
     return blob;
 }
 
-static void shader_disk_cache_store(
+static int shader_disk_cache_store(
     u32 stage, const char* source, u32 source_length, u64 hash,
     ID3DBlob* blob)
 {
     if (!blob || source_length > 256u * 1024u)
-        return;
+        return 0;
     const size_t blob_length = blob->lpVtbl->GetBufferSize(blob);
     if (!blob_length || blob_length > SHADER_DISK_CACHE_MAX_BLOB)
-        return;
+        return 0;
 
     char path[MAX_PATH], temporary[MAX_PATH];
     if (!shader_disk_cache_path(path, stage, hash, source_length))
-        return;
+        return 0;
     const int temporary_length = snprintf(
         temporary, sizeof(temporary), "%s.tmp.%lu", path,
         (unsigned long)GetCurrentProcessId());
     if (temporary_length <= 0 || temporary_length >= sizeof(temporary))
-        return;
+        return 0;
 
     shader_disk_cache_header header;
     memset(&header, 0, sizeof(header));
@@ -4977,7 +4986,7 @@ static void shader_disk_cache_store(
 
     FILE* file = fopen(temporary, "wb");
     if (!file)
-        return;
+        return 0;
     const int wrote = fwrite(&header, sizeof(header), 1, file) == 1 &&
         fwrite(source, 1, source_length, file) == source_length &&
         fwrite(blob->lpVtbl->GetBufferPointer(blob), 1,
@@ -4988,12 +4997,20 @@ static void shader_disk_cache_store(
             temporary, path,
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileA(temporary);
-        return;
+        return 0;
     }
 
     const u32 stage_index = shader_disk_cache_stage_index(stage);
     const u64 value = ++g_ld_shader_disk_writes[stage_index];
     shader_disk_cache_progress(value);
+    return 1;
+}
+
+static HRESULT compile_draw_shader(char stage, const char* source, size_t length,
+                                   ID3DBlob** blob, ID3DBlob** error)
+{
+    return D3DCompile(source, length, stage == 'V' ? "xvs" : "xps", NULL, NULL,
+                      "main", stage == 'V' ? "vs_5_0" : "ps_5_0", 0, 0, blob, error);
 }
 
 static u64 ld_hash_structural_render_state(
@@ -5390,9 +5407,7 @@ static ID3D12PipelineState* build_pso(
             g_ld_profile.total.vs_compile_calls++;
             const LONGLONG compile_begin = ld_profile_qpc();
 #endif
-            vs_hr = D3DCompile(
-                vs_hlsl, vs_length, "xvs", NULL, NULL, "main",
-                "vs_5_0", 0, 0, &vs, &err);
+            vs_hr = compile_draw_shader('V', vs_hlsl, vs_length, &vs, &err);
 #if defined(YZ_PERF_PROFILE)
             g_ld_profile.total.vs_compile_qpc +=
                 (u64)(ld_profile_qpc() - compile_begin);
@@ -5452,9 +5467,7 @@ static ID3D12PipelineState* build_pso(
             g_ld_profile.total.ps_compile_calls++;
             const LONGLONG compile_begin = ld_profile_qpc();
 #endif
-            ps_hr = D3DCompile(
-                ps_hlsl, ps_length, "xps", NULL, NULL, "main",
-                "ps_5_0", 0, 0, &ps, &err);
+            ps_hr = compile_draw_shader('P', ps_hlsl, ps_length, &ps, &err);
 #if defined(YZ_PERF_PROFILE)
             g_ld_profile.total.ps_compile_qpc +=
                 (u64)(ld_profile_qpc() - compile_begin);
@@ -5692,6 +5705,128 @@ static void ld_vp_aspect_epilogue(char* hlsl, size_t capacity)
         "\n        Out.pos.x = Out.pos.x * vp_aspect1.y + vp_aspect1.w * Out.pos.w;"
         "\n        Out.pos.y *= vp_aspect1.z;"
         "\n    }");
+}
+
+/* File loading only posts a request. Translation and cache I/O stay with
+ * the renderer. The worker owns only its copied source and compiler blobs. */
+static _Atomic(const rsx_shader_warmup*) pending_warmup;
+typedef struct {
+    char stage, *source;
+    u32 length;
+    u64 hash;
+    ID3DBlob* compiled;
+} warmup_shader;
+typedef struct {
+    HANDLE thread;
+    const rsx_shader_warmup* request;
+    u32 count, hits;
+    LARGE_INTEGER start;
+    warmup_shader shaders[];
+} warmup_batch;
+static warmup_batch* compiling_warmup;
+
+void rsx_live_request_shader_warmup(const rsx_shader_warmup* request)
+{
+    atomic_store_explicit(&pending_warmup, request, memory_order_release);
+}
+
+static DWORD WINAPI warmup_compile(void* arg)
+{
+    warmup_batch* batch = arg;
+    for (u32 i = 0; i < batch->count; ++i) {
+        warmup_shader* s = &batch->shaders[i];
+        compile_draw_shader(s->stage, s->source, s->length, &s->compiled, NULL);
+    }
+    return 0;
+}
+
+static void finish_shader_warmup(warmup_batch* batch)
+{
+    unsigned stored = 0;
+    for (u32 i = 0; i < batch->count; ++i) {
+        warmup_shader* s = &batch->shaders[i];
+        if (s->compiled) {
+            stored += shader_disk_cache_store(s->stage, s->source, s->length, s->hash, s->compiled);
+            s->compiled->lpVtbl->Release(s->compiled);
+        }
+        free(s->source);
+    }
+    LARGE_INTEGER now, hz;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&hz);
+    fprintf(stderr, "[shader-warmup] %s cached=%u stored=%u total=%u elapsed=%.1fms qpc=%lld\n",
+            batch->request->name, batch->hits, stored, batch->request->count,
+            1000.0 * (now.QuadPart - batch->start.QuadPart) / hz.QuadPart, (long long)now.QuadPart);
+    if (batch->thread) CloseHandle(batch->thread);
+    free(batch);
+}
+
+static int translate_warmup_shader(FILE* elf, const rsx_shader_recipe* r, char* text, u32 capacity)
+{
+    u8 code[4096];
+    if (!r->size || r->size > sizeof(code) || (r->size % 16) ||
+        _fseeki64(elf, r->offset, SEEK_SET) || fread(code, 1, r->size, elf) != r->size ||
+        fnv1a(code, r->size, 1469598103934665603ull) != r->microcode_hash) return 0;
+    if (r->stage == 'V') {
+        if (!ld_vertex_pull() || !ld_vertex_mask_signature()) return 0;
+        /* The RSX command decoder uploads vertex instructions as host DWORDs. */
+        for (u32 i = 0; i < r->size; i += 4) {
+            u32 word;
+            memcpy(&word, code + i, 4);
+            word = _byteswap_ulong(word);
+            memcpy(code + i, &word, 4);
+        }
+        rsx_vp_set_branch_base(0);
+        if (rsx_vp_decompile_compact_ex(code, r->size, 0, r->input_mask, text, capacity) <= 0) return 0;
+        ld_vp_aspect_epilogue(text, capacity);
+        return rsx_vertex_pull_wrap(text, capacity, r->input_mask);
+    }
+    if (r->stage != 'P' || !ld_fp_constants_buffered()) return 0;
+    u32 constants;
+    if (rsx_fp_decompile_buffered_shadow_ex(code, r->size, 0, 0, NULL, text, capacity, &constants) <= 0)
+        return 0;
+    if (r->alpha_func && rsx_fp_apply_alpha_test_buffered(text, capacity, r->alpha_func) < 0)
+        return 0;
+    return !r->use_display_scale || rsx_resolution_fragment(text, capacity, g.resolution) >= 0;
+}
+
+static void service_shader_warmup(void)
+{
+    if (compiling_warmup) {
+        if (WaitForSingleObject(compiling_warmup->thread, 0) != WAIT_OBJECT_0) return;
+        finish_shader_warmup(compiling_warmup);
+        compiling_warmup = NULL;
+    }
+    if (!atomic_load_explicit(&pending_warmup, memory_order_acquire)) return;
+    const rsx_shader_warmup* request = atomic_exchange_explicit(&pending_warmup, NULL, memory_order_acq_rel);
+    if (!request || !request->count || request->count > 64 || !shader_disk_cache_prepare()) return;
+    FILE* elf = fopen(request->elf_path, "rb");
+    if (!elf) return;
+    warmup_batch* batch = calloc(1, sizeof(*batch) + request->count * sizeof(warmup_shader));
+    const u32 capacity = 256 * 1024;
+    char* text = malloc(capacity);
+    if (!batch || !text) { free(batch); free(text); fclose(elf); return; }
+    batch->request = request;
+    QueryPerformanceCounter(&batch->start);
+    for (u32 i = 0; i < request->count; ++i) {
+        const rsx_shader_recipe* r = &request->recipes[i];
+        if (!translate_warmup_shader(elf, r, text, capacity)) continue;
+        u32 length = (u32)strlen(text);
+        u64 hash = fnv1a(text, length, 1469598103934665603ull);
+        ID3DBlob* hit = shader_disk_cache_load(r->stage, text, length, hash);
+        if (hit) {
+            hit->lpVtbl->Release(hit);
+            ++batch->hits;
+            continue;
+        }
+        char* copy = _strdup(text);
+        if (copy) batch->shaders[batch->count++] = (warmup_shader){r->stage, copy, length, hash, NULL};
+    }
+    free(text);
+    fclose(elf);
+    if (batch->count) batch->thread = CreateThread(NULL, 0, warmup_compile, batch, 0, NULL);
+    if (batch->thread) compiling_warmup = batch;
+    else finish_shader_warmup(batch);
 }
 
 /* LD_PSO_DBG=1: name the first bail-out of each kind in get_pso(). Every exit
@@ -9865,6 +10000,63 @@ static void sink_end_geometry_impl(void* user, const rsx_dispatch* r,const rsx_g
     }
     LD_STAGE(8);
     rsx_rec_draw(&packet, g.frame);
+    if (fg_requested()) {
+        const int n = g_ld_current_pso.resources.position_block;
+        if (n >= 0 && n+3 < RSX_DSP_NUM_CONSTANTS && current_zslot &&
+            sf.color_offset[0] == 0 && g.zdepths[current_zslot-1].offset == 0x780000) {
+            /* Character shaders sample the full-size shadow map. They still write
+             * visible 3D geometry into the main depth buffer. */
+            if (!screen_pass) g.temporal_depth_slot = current_zslot;
+            fg_camera((const float*)rsx_dsp_constant(&g.rsx, (u32)n), xf, !screen_pass);
+            if (dc.direct_indexed && !native_geometry && prim == RSX_PRIMITIVE_TRIANGLES &&
+                (rsx_dsp_reg(&g.rsx, M_DEPTH_TEST_ENABLE) & rsx_dsp_reg(&g.rsx, M_DEPTH_WRITE) & 1u)) {
+                const rsx_vertex_fetch_attr* pos = &dc.fetch_plan.attr[0];
+                const rsx_vertex_fetch_attr* uv = &dc.fetch_plan.attr[8];
+                /* SPU-skinned positions rotate through main memory, while the UV stream
+                 * stays in local video memory in original mesh vertex order. */
+                if (pos->stable_base && pos->desc.location == 1 && pos->desc.type == RSX_VTX_TYPE_FLOAT &&
+                    pos->desc.size == 3 && uv->stable_base && uv->desc.location == 0 && uv->desc.size >= 2 &&
+                    uv->desc.frequency <= 1 && pos->desc.frequency <= 1 && !aspect.per_vertex)
+                    fg_mesh(dc.fetch_plan.base_offset + uv->desc.offset, g_ld_current_pso.vp_hash, aspect_tex,
+                        pos->stable_base, pos->stride, pos->stable_first, pos->stable_last-pos->stable_first+1,
+                        dc.direct_indices, dc.n_verts);
+            }
+        }
+        /* The ink shell has no UV stream. Its VS expands the skinned model
+         * along its normals; the ordinary position matrix describes only the fill. */
+        if (g_ld_current_pso.vp_hash == UINT64_C(0x3a6d97c46193c65c) &&
+            current_zslot && sf.color_offset[0] == 0 && g.zdepths[current_zslot-1].offset == 0x780000 &&
+            dc.direct_indexed && !native_geometry && prim == RSX_PRIMITIVE_TRIANGLES && !aspect.per_vertex &&
+            (rsx_dsp_reg(&g.rsx,M_DEPTH_TEST_ENABLE) & rsx_dsp_reg(&g.rsx,M_DEPTH_WRITE) & 1u)) {
+            const rsx_vertex_fetch_attr* p = &dc.fetch_plan.attr[0];
+            const rsx_vertex_fetch_attr* normal = &dc.fetch_plan.attr[2];
+            if (p->stable_base && normal->stable_base && p->desc.type == RSX_VTX_TYPE_FLOAT &&
+                p->desc.size == 3 && normal->desc.type == RSX_VTX_TYPE_CMP32 && normal->desc.size == 1 &&
+                p->desc.frequency <= 1 && normal->desc.frequency <= 1 &&
+                p->stable_first == normal->stable_first && p->stable_last == normal->stable_last) {
+                fg_outline((const float*)rsx_dsp_constant(&g.rsx,0), xf,
+                    (const float*)rsx_dsp_constant(&g.rsx,225), (const float*)rsx_dsp_constant(&g.rsx,245),
+                    ((const float*)rsx_dsp_constant(&g.rsx,467))[0], p->stable_base,p->stride,
+                    normal->stable_base,normal->stride,p->stable_first,p->stable_last-p->stable_first+1,
+                    dc.direct_indices,dc.n_verts);
+            }
+        }
+        /* Bleach's final scene pass precedes the first HUD draw. */
+        if (g_ld_current_pso.resources.program == UINT64_C(0x3581976ddf1ea736)) {
+            rsx_rec_drain();
+            if (!fg_capture(g.frame->list, g.surfaces[target].tex)) {
+                ID3D12Resource* dst = fg_scene_target();
+                D3D12_RESOURCE_DESC desc;
+                dst->lpVtbl->GetDesc(dst,&desc);
+                D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_handle(RTV_PROMPT_ATLAS+1);
+                g.dev->lpVtbl->CreateRenderTargetView(g.dev,dst,NULL,rtv);
+                const float uv[4]={0,0,1,1};
+                fg_scene_resampled(ld_transfer_image(g.surfaces[target].tex,SRV_SURFACE_BASE+target,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,dst,rtv,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                    DXGI_FORMAT_R8G8B8A8_UNORM,uv,0,0,(u32)desc.Width,desc.Height));
+            }
+        }
+    }
     ld_surface_note_write(target, LD_SURFACE_WRITE_DRAW);
     for (u32 r = 1; r < n_mrt; r++)
         ld_surface_note_write(mrt[r], LD_SURFACE_WRITE_DRAW);
@@ -10458,6 +10650,7 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
     memset(g_ld_layout_cache, 0, sizeof(g_ld_layout_cache));
     g_ld_layout_cache_count = 0;
 
+    fg_start();
     ld_enable_debug_layer();
     ld_enable_dred();
     IDXGIFactory4* factory = NULL;
@@ -10474,6 +10667,7 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
             (void**)&g_ld_profile.adapter);
     }
 #endif
+    fg_device(&g.dev, &factory);
     ld_open_info_queue();
     D3D12_COMMAND_QUEUE_DESC qd = {0};
     g.dev->lpVtbl->CreateCommandQueue(g.dev, &qd, &IID_ID3D12CommandQueue, (void**)&g.queue);
@@ -10520,8 +10714,8 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
     scd.BufferCount = LD_SWAP_BUFFERS; scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     scd.Flags=g.allow_tearing?DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING:0;
     fprintf(stderr,"[native-presentation] vsync=%u tearing_supported=%u\n",g.present_interval,(unsigned)g.allow_tearing);
-    IDXGISwapChain1* sc1 = NULL;
-    if (FAILED(factory->lpVtbl->CreateSwapChainForHwnd(factory, (IUnknown*)g.queue,
+    IDXGISwapChain1* sc1 = fg_swap(g.dev, factory, g.queue, (HWND)hwnd, &scd);
+    if (!sc1 && FAILED(factory->lpVtbl->CreateSwapChainForHwnd(factory, (IUnknown*)g.queue,
             (HWND)hwnd, &scd, NULL, NULL, &sc1))) {
         factory->lpVtbl->Release(factory); return -1;
     }
@@ -10561,7 +10755,7 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
     /* RTV heap: [0..1] backbuffers, [2..] surface cache */
     D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-    hd.NumDescriptors = RTV_PROMPT_ATLAS + 1;
+    hd.NumDescriptors = RTV_PROMPT_ATLAS + 2;
     g.dev->lpVtbl->CreateDescriptorHeap(g.dev, &hd, &IID_ID3D12DescriptorHeap, (void**)&g.rtv_heap);
     g.rtv_step = g.dev->lpVtbl->GetDescriptorHandleIncrementSize(g.dev, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     for (u32 i = 0; i < LD_SWAP_BUFFERS; i++) {
@@ -11087,6 +11281,7 @@ void rsx_live_draw_present_rgba(const uint8_t* rgba, u32 w, u32 h)
             rsx_rec_ResourceBarrier(g.frame, 1, &b);
         }
     }
+    fg_native_only();
     ld_flush(LD_FLUSH_MOVIE_PRESENT);
     {
         const HRESULT present_hr = ld_present_swapchain();
@@ -11425,6 +11620,7 @@ static void ld_vertex_diag_emit(const char* reason, int dump_surface)
 void rsx_live_draw_present(u32 buffer_id)
 {
     if (!g.ready) return;
+    service_shader_warmup();
 
     /* LD_SURF_DUMP=<dir>: dump EVERY live surface once, with its non-black
      * count, at LD_SURF_DUMP_FRAME (default 1200).
@@ -11728,6 +11924,12 @@ void rsx_live_draw_present(u32 buffer_id)
 
     }
 
+    if (fg_requested()) {
+        ID3D12Resource* depth = g.temporal_depth_slot ? g.zdepths[g.temporal_depth_slot-1].tex : NULL;
+        rsx_rec_drain();
+        fg_prepare(g.frame->list, depth);
+        g.frame->bindings.valid=0;
+    }
     ld_flush(LD_FLUSH_PRESENT);
     if(!g.ready)return;
     {
@@ -12658,6 +12860,11 @@ void rsx_live_draw_present(u32 buffer_id)
 void rsx_live_draw_shutdown(void)
 {
     if (!g.ready) { rsx_rec_shutdown(); return; }
+    if (compiling_warmup) {
+        WaitForSingleObject(compiling_warmup->thread, INFINITE);
+        finish_shader_warmup(compiling_warmup);
+        compiling_warmup = NULL;
+    }
     ld_vertex_diag_emit("shutdown", 1);
     ld_native_graphics_report();
     g_native_binding_emitted=g_native_binding_elided=0;
@@ -12669,6 +12876,7 @@ void rsx_live_draw_shutdown(void)
     /* let the GPU drain, then release. (Best-effort; process teardown also
      * reclaims.) */
     ld_flush(LD_FLUSH_SHUTDOWN);
+    fg_drain();
     rsx_rec_shutdown();
 #if defined(YZ_PERF_PROFILE)
     fprintf(stderr,
@@ -12938,6 +13146,7 @@ void rsx_live_draw_shutdown(void)
     if(geometry_root)geometry_root->lpVtbl->Release(geometry_root);
     geometry_pipeline=NULL;geometry_root=NULL;geometry_failed=0;
     if (g.dev) g.dev->lpVtbl->Release(g.dev);
+    fg_shutdown();
     memset(&g, 0, sizeof(g));
     if (dc.verts) { free(dc.verts); dc.verts = NULL; dc.cap_verts = 0; }
     if (dc.refs) { free(dc.refs); dc.refs = NULL; dc.cap_refs = 0; }

@@ -397,8 +397,10 @@ int rsx_null_backend_pump_messages(void)
         if (fps <= 0.0)
             fps = (s_state.frame_count - s_state.title_frames) * 1000.0 /
                   (double)(now - s_state.title_time);
-        char tb[256];
-        snprintf(tb, sizeof(tb), "%s | FPS (5s): %.1f | draws: %u | %ux%u", s_state.title, fps,
+        extern void fg_title(char*, unsigned);
+        char tb[256], generation[80];
+        fg_title(generation,sizeof(generation));
+        snprintf(tb, sizeof(tb), "%s | FPS (5s): %.1f%s | draws: %u | %ux%u", s_state.title, fps, generation,
                  rsx_live_draw_get_last_draws(), s_state.width, s_state.height);
         SetWindowTextA(s_state.hwnd, tb);
         s_state.title_frames = s_state.frame_count;

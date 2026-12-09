@@ -41,6 +41,9 @@ file(GLOB_RECURSE HLE_SOURCES
     "libs/hardware/*.c"
     "runtime/diag/*.c"      # yz_frontier_trace, used by the live draw engine
 )
+if(WIN32)
+    list(APPEND HLE_SOURCES libs/video/framegen/temporal.cpp libs/video/framegen/amd.cpp libs/video/framegen/nvidia.cpp)
+endif()
 # Exclude test harnesses (e.g. libs/video/tests/*): they define their own main().
 list(FILTER HLE_SOURCES EXCLUDE REGEX "/tests/")
 
@@ -388,6 +391,8 @@ endif()
 # ---------------------------------------------------------------------------
 if(PS3RECOMP_BUILD_TESTS)
     include(CTest)
+    add_executable(test_temporal_camera libs/video/tests/test_temporal_camera.cpp)
+    add_test(NAME temporal_camera COMMAND test_temporal_camera)
     # sync_stress is written directly against the Win32 threading API
     # (WaitForMultipleObjects, joinable HANDLEs, Interlocked*, CRITICAL_SECTION).
     # Off Windows all of that comes from runtime/platform/win32_compat.h, so

@@ -5,6 +5,9 @@ the player supplies the EBOOT and firmware on their own computer.
 """
 import argparse, hashlib, json, os, platform, re, shutil, struct, subprocess, sys, zipfile, zlib
 from pathlib import Path
+# The release recipe runs under the isolated Windows embeddable Python.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from framegen_runtime import prepare as stage_framegen
 
 aqui = Path(__file__).resolve().parent          # launcher/
 raiz = aqui.parent                              # repository root
@@ -80,6 +83,7 @@ def montar(rpcs3, ffmpeg, saida, obra):
                 ['/win32manifest:instalador.manifest'])
     copiar(aqui / 'configuracao.json', stage / 'configuracao.json')
     copiar(ffmpeg / 'bin' / 'ffmpeg.exe', stage / 'bin' / 'ffmpeg.exe')
+    stage_framegen(stage / 'bin' / 'framegen', obra.parent / 'framegen-cache')
     for f in rpcs3.iterdir():
         if f.is_file() and f.suffix.lower() in ('.exe', '.dll'): copiar(f, stage / 'rpcs3' / f.name)
     shutil.copytree(rpcs3 / 'qt6', stage / 'rpcs3' / 'qt6')
