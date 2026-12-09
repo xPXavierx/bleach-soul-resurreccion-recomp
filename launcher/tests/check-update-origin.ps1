@@ -2,7 +2,15 @@ param([Parameter(Mandatory=$true)][string]$Launcher)
 $ErrorActionPreference = 'Stop'
 # Run using Windows PowerShell (.NET Framework), the runtime of the shipped launcher.
 $assembly = [Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $Launcher).Path)
-$method = $assembly.GetType('Atualizacao').GetMethod('MarcarOrigemInternet', [Reflection.BindingFlags]'NonPublic,Static')
+$updater = $assembly.GetType('Atualizacao')
+$flags = [Reflection.BindingFlags]'NonPublic,Static'
+$method = $updater.GetMethod('MarcarOrigemInternet', $flags)
+$window = [IntPtr]1
+$command = $updater.GetMethod('Comando', $flags).Invoke($null, @(
+    'C:\Update Cache\Setup.exe', 'C:\Games\Bleach', 'C:\Player Data', 'en', $window))
+if (!$command.UseShellExecute -or !$command.ErrorDialog -or $command.ErrorDialogParentHandle -ne $window) {
+    throw 'The launcher must allow the Windows shell to display dialogs owned by its window.'
+}
 $file = [IO.Path]::GetTempFileName()
 try {
     $url = 'https://github.com/xPXavierx/bleach-soul-resurreccion-recomp/'

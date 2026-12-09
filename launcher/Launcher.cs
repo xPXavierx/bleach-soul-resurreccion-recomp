@@ -307,12 +307,16 @@ class JanelaLauncher : Form
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             using (var setup = Espera.Rodar(this, L.F("update_baixando", pacote.Tag), p => Atualizacao.Baixar(pacote, p))) {
                 SalvarCfg(true);
-                var comando = Atualizacao.Comando(setup.Name, pasta, Instalacao.Dados, L.Idioma);
-                using (Process.Start(comando)) { }
+                var comando = Atualizacao.Comando(setup.Name, pasta, Instalacao.Dados, L.Idioma, Handle);
+                try {
+                    using (var processo = Process.Start(comando)) {
+                        if (processo != null) { Close(); return; }
+                    }
+                } catch (System.ComponentModel.Win32Exception ex) {
+                    if (ex.NativeErrorCode != 1223) throw;
+                }
+                AvisoLauncher.Mostrar(this, L.F("update_nao_abriu", setup.Name), titulo);
             }
-            Close();
-        } catch (System.ComponentModel.Win32Exception ex) {
-            if (ex.NativeErrorCode != 1223) AvisoLauncher.Mostrar(this, L.F("update_erro", Atualizacao.DetalheFalha(ex)), titulo);
         } catch (Exception ex) {
             AvisoLauncher.Mostrar(this, L.F("update_erro", Atualizacao.DetalheFalha(ex)), titulo);
         }

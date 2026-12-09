@@ -80,7 +80,7 @@ jobs:
             --source source --source-commit $env:SOURCE_COMMIT --recipe-commit $recipeCommit `
             --tools tools --work build --saida dist *>&1 | Tee-Object -FilePath dist/build.log
           if ($LASTEXITCODE) { throw 'Installer build failed' }
-      - name: Verify the packaged launcher's Internet zone handling on .NET Framework
+      - name: Verify the packaged launcher's update prompts and Internet zone on .NET Framework
         shell: powershell
         run: |
           if (Test-Path source/launcher/tests/check-update-origin.ps1) {

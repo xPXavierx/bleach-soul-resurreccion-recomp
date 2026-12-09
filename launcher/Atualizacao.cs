@@ -145,10 +145,12 @@ static class Atualizacao
         return codigo == 225 || codigo == 226 ? L.T("update_protecao") : ex.Message;
     }
 
-    internal static ProcessStartInfo Comando(string setup, string pasta, string dados, string idioma)
+    internal static ProcessStartInfo Comando(string setup, string pasta, string dados, string idioma, IntPtr janela)
     {
         // Appending "." also quotes a drive root without a trailing backslash before the closing quote.
         return new ProcessStartInfo(setup, "/pasta \"" + Path.Combine(pasta, ".") + "\" /dados \"" +
-            Path.Combine(dados, ".") + "\" /idioma " + idioma) { UseShellExecute = true };
+            Path.Combine(dados, ".") + "\" /idioma " + idioma) {
+                UseShellExecute = true, ErrorDialog = true, ErrorDialogParentHandle = janela
+            };
     }
 }
